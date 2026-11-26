@@ -1,0 +1,19 @@
+AGENTS.md
+  s_0adad689f1508f::t_d239191b59d8be 23-33,37,40,42-43,46-47,52-53,74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "991ded94a5fdbe1f3e24bb3ceeaebd2d41138aef",
+  "prompts": {},
+  "sessions": {
+    "s_0adad689f1508f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21651-9921-7883-9f3c-4015570cddb5",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

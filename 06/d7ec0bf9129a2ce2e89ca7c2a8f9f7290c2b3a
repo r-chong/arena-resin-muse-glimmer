@@ -1,0 +1,23 @@
+results/parity-high-rate.json
+  s_0f7c2485ac75eb::t_a45e5bcf31038b 3
+results/parity-low-rate.json
+  s_0f7c2485ac75eb::t_22bf84afa929c5 3
+results/prefix-reuse-high-rate.json
+  s_0f7c2485ac75eb::t_dc6804a1914055 25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "06d7ec0bf9129a2ce2e89ca7c2a8f9f7290c2b3a",
+  "prompts": {},
+  "sessions": {
+    "s_0f7c2485ac75eb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_0f7c2485ac75eb",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

@@ -145,15 +145,44 @@ Other endpoints: `GET /health`, `GET /v1/models`, `GET /metrics`.
 | `--cuda-graph-decode` | `full` | Graphed decode; `disabled` for debugging |
 | `--cuda-graph-prefill` | `disabled` | Graphed prefill feed-forward regions |
 | `--warmup-requests` | 4 | Untimed requests issued before the port opens |
+| `--speculative-draft-tokens` | 0 | DFlash draft tokens per step; 15 for the scored speculative configuration |
+| `--drafter` | `$MUSE_DRAFTER` | Local DFlash drafter directory; required by `--speculative-draft-tokens` |
+| `--drafter-context-tokens` | 1024 | Per-sequence target hidden states the drafter may read |
+
+## Measured performance
+
+One H100 80 GB, development prompts, the protocol's two offered rates, each
+schedule replayed verbatim in both modes, cross-request prefix reuse off.
+`normalized_latency_geomean` is the HLS per-request `max(ttft/target,
+tpot/target)` geometric mean, so lower is better; it is not a score.
+
+| Condition | Normalized latency | Share meeting targets | TPOT mean ms | Errors |
+| --- | --- | --- | --- | --- |
+| Low rate (1.15/s), speculation off | 0.5267 | 0.975 | 25.41 | 0 |
+| Low rate, speculation on | **0.2611** | 0.958 | 9.96 | 0 |
+| High rate (4.5/s), speculation off | 0.8884 | 0.632 | 45.11 | 0 |
+| High rate, speculation on | **0.4444** | 0.909 | 18.86 | 0 |
+
+Speculation is worth about 2.0x at both rates. Cross-request prefix reuse is
+worth a further 1.04x at low rate, mostly in first-token latency (TTFT p90 194
+against 393 ms). Decode runs at about 90 % of the measured bandwidth floor;
+`results/` carries every run.
 
 ## Tests
 
 `python -m pytest -q tests/` covers the pure-Python pieces without a GPU:
 incremental detokenization against a full reference decode (including
 multi-byte characters split across tokens and 200 randomized streams), the
-sliding-window plan trimming invariants, and the development workload builder's
-arrival model and multi-turn prefixes. `tests/test_plan.py` skips where the
-engine stack (Resin's Rust extension) is not installed.
+sliding-window plan trimming invariants, the drafter's context-row allocation
+and eviction, its config parsing and its ring-geometry arithmetic, and the
+development workload builder's arrival model and multi-turn prefixes.
+`tests/test_plan.py` and `tests/test_speculate.py` skip where the engine stack
+(Resin's Rust extension, torch) is not installed, so run the suite inside the
+serving image to get all of it:
+
+```bash
+modal run deploy/drafter_probe.py::tests   # 21 passed
+```
 
 GPU validation runs on Modal:
 
@@ -164,3 +193,6 @@ GPU validation runs on Modal:
 | `modal run deploy/evaluate.py --label L --rate R` | Timed development replay, then the teacher-forced reference mismatch rate |
 | `modal run deploy/decode_profile.py` | Decode step time against the projection-GEMM and bandwidth floors |
 | `modal run deploy/audit.py` | Installed packages; confirms no forbidden package is present |
+| `modal run deploy/speculate_check.py::check` | Speculative against target-only decode in one process: tokens, speedup, acceptance |
+| `modal run deploy/speculate_check.py::check --sweep 64` | Acceptance for each reading of the drafter's ambiguous contract details |
+| `modal run deploy/evaluate.py::calibrate --label L --traces A,B --workload W` | Teacher-forced BF16 gate for several same-workload traces in one container |

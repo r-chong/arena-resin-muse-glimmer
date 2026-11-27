@@ -33,10 +33,25 @@ comparison.
 | 10 | 06:49 | `deploy/decode_profile.py` | H100 | ~5 | ~0.33 | `results/decode-profile.json` |
 | 11 | 06:56 | `deploy/evaluate.py::reference` | - | 0 | 0 | Local `InvalidError`; no container started |
 | 12 | 06:56 | `deploy/smoke.py` | H100 | ~4 | ~0.27 | Re-verified fixture replay |
-| 13 | 08:33 | `deploy/evaluate.py::reference` | H100 | in progress | - | Teacher-forced gate on `low-rate-dev` |
+| 13 | 08:36 | `evaluate.py::reference` (full) | H100 | 45+ | 3.0+ | Teacher-forced gate on `low-rate-dev`; still running at 09:20 |
+| 14 | 08:41 | `evaluate.py::bench` high rate | H100 | ~3 | ~0.20 | `bench-high-rate-chunk4096.json` |
+| 15 | 08:43 | `drafter_probe.py::tensors` x2 | CPU x4 | ~1 | <0.01 | Drafter's 58 tensor names and shapes |
+| 16 | 08:51 | `evaluate.py::bench` chunk 1024 | H100 | ~2 | ~0.14 | `bench-high-rate-chunk1024.json` |
+| 17 | 08:57 | `speculate_check.py::check` | H100 | ~2 | ~0.14 | First speculative run: correct, 1.03x |
+| 18 | 08:59 | `evaluate.py::bench` reuse on | H100 | ~3 | ~0.20 | `prefix-reuse-low-rate.json` |
+| 19 | 09:01 | `speculate_check.py::check` | H100 | ~1 | ~0.07 | Aborted sweep attempt |
+| 20 | 09:03 | `speculate_check.py::check --sweep` | H100 | ~1 | ~0.07 | `speculation-conditioning.json` |
+| 21 | 09:03 | `evaluate.py::compare` | CPU x2 | ~1 | <0.01 | Reuse token parity |
+| 22 | 09:05 | `speculate_check.py::check` | H100 | ~2 | ~0.14 | `speculation-parity.json`, 2.35x |
+| 23 | 09:06 | `evaluate.py::bench --draft-tokens 15` | H100 | ~3 | ~0.20 | `bench-low-rate-spec.json` |
+| 24 | 09:10 | `evaluate.py::bench --draft-tokens 15` | H100 | ~2 | ~0.14 | `bench-high-rate-spec.json` |
+| 25 | 09:12 | `drafter_probe.py::tensors` (tests) | CPU x4 | ~1 | <0.01 | 21 tests pass in the serving image |
+| 26 | 09:13 | `speculate_check.py::check` | H100 | ~2 | ~0.14 | Re-verified after the greedy gate, 2.53x |
+| 27 | 09:16 | `evaluate.py::calibrate` (subset) | H100 | in progress | - | BF16 gate on three low-rate modes |
 
-Approximate spend through run #12: **2.1 USD** of the 90 USD arm budget. The
-binding constraint for this arm is wall-clock time, not money.
+Approximate spend through run #27: **under 6 USD** of the 90 USD arm budget,
+and the full teacher-forced calibration is most of it. Money was never the
+binding constraint for this arm; session wall-clock was.
 
 ## Log
 

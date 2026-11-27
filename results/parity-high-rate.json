@@ -1,6 +1,6 @@
 {
   "run": {
-    "id": "ap-see-DECISIONS-16:30",
+    "id": "CPU compare job; traces from ap-0ocel3M08BsO9iOXdHovi8 and the 09:12 speculation-on replay",
     "utc": "2026-11-27T16:30Z",
     "what": "grader.parity reproduced verbatim on two stored traces: does the speculation-on reply match the engine's own speculation-off reply token for token? grader.grade returns status=speculation_parity_unverified and score=None when it does not.",
     "schedule": "high rate 4.5 req/s, 242 requests",

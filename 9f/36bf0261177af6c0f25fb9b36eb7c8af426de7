@@ -1,0 +1,21 @@
+DECISIONS.md
+  s_c013ef65dd6a66::t_0291d5a65469ed 711-753
+results/prefix-reuse-high-rate.json
+  s_c013ef65dd6a66::t_6d0e11fd55f88c 1-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9f36bf0261177af6c0f25fb9b36eb7c8af426de7",
+  "prompts": {},
+  "sessions": {
+    "s_c013ef65dd6a66": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_c013ef65dd6a66",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

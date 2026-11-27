@@ -205,26 +205,34 @@ class DFlashContext:
         self.positions.index_put_((slots, ring), positions.to(torch.int32))
 
     def read(self, slots: Tensor, length: int, layer: int) -> tuple[Tensor, Tensor]:
-        """Per-layer context keys and values for the rows in `slots`."""
+        """Per-layer context keys and values for the rows in `slots`.
+
+        The ring prefix is sliced *before* the row gather, so a step moves only
+        the bytes it will attend over instead of every row's full capacity.
+        """
 
         return (
-            self.keys[layer].index_select(0, slots)[:, :length],
-            self.values[layer].index_select(0, slots)[:, :length],
+            self.keys[layer][:, :length].index_select(0, slots),
+            self.values[layer][:, :length].index_select(0, slots),
         )
 
     def validity(self, slots: Tensor, anchors: Tensor, length: int) -> Tensor:
         """Mask the ring entries every window query may read.
 
-        The newest query sits `block_size - 1` past the anchor, so the window
-        shared by every query starts `sliding_window - block_size + 1` before
-        the anchor. Entries outside it, entries at or after the anchor and
-        empty entries are all masked out.
+        Entries outside the window every query shares, entries at or after the
+        anchor (whose target hidden states do not exist yet) and empty entries
+        are all masked out. Using one shared window rather than a per-query one
+        can only drop keys at the far edge for the oldest query, which costs
+        draft quality and never a served token.
         """
 
         config = self.config
-        stored = self.positions.index_select(0, slots)[:, :length]
+        stored = self.positions[:, :length].index_select(0, slots)
         anchor = anchors.view(-1, 1)
-        lowest = anchor - (config.sliding_window - config.block_size + 1)
+        # The newest query sits at `anchor + block_size - 1` and attends back
+        # `sliding_window - 1` keys, so the window every query shares starts
+        # at `anchor - (sliding_window - block_size)`.
+        lowest = anchor - (config.sliding_window - config.block_size)
         return (stored >= lowest) & (stored >= 0) & (stored < anchor)
 
 

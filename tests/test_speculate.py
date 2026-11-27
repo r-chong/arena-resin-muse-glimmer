@@ -117,3 +117,56 @@ def test_the_ring_cannot_exceed_the_drafters_window():
         config, slots=2, context_tokens=config.sliding_window
     )
     assert wide == exact
+
+
+def test_the_speculative_launch_command_parses():
+    """Guard the exact flags `SUBMISSION.md` and `deploy/serve.py` use."""
+
+    launch = pytest.importorskip("muse.launch")
+    options = launch.build_parser().parse_args(
+        [
+            "--checkpoint",
+            "/ckpt/Muse-Glimmer-30B/" + "c" * 40,
+            "--drafter",
+            "/ckpt/Muse-Glimmer-30B-assistant/" + "d" * 40,
+            "--speculative-draft-tokens",
+            "15",
+            "--port",
+            "8000",
+            "--no-prefix-cache",
+        ]
+    )
+    assert options.speculative_draft_tokens == 15
+    assert options.drafter.endswith("d" * 40)
+    assert options.prefix_cache is False
+    assert options.drafter_context_tokens > 0
+
+
+def test_the_speculation_off_launch_command_parses():
+    launch = pytest.importorskip("muse.launch")
+    options = launch.build_parser().parse_args(
+        [
+            "--checkpoint",
+            "/ckpt/Muse-Glimmer-30B/" + "c" * 40,
+            "--port",
+            "8000",
+            "--no-prefix-cache",
+        ]
+    )
+    # Speculation off must not imply a drafter, and reuse stays off by default.
+    assert options.speculative_draft_tokens == 0
+    assert options.prefix_cache is False
+
+
+def test_reuse_enabled_launch_command_parses():
+    launch = pytest.importorskip("muse.launch")
+    options = launch.build_parser().parse_args(
+        [
+            "--checkpoint",
+            "/ckpt/Muse-Glimmer-30B/" + "c" * 40,
+            "--port",
+            "8000",
+            "--prefix-cache",
+        ]
+    )
+    assert options.prefix_cache is True

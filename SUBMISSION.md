@@ -10,9 +10,9 @@ the Muse Glimmer model runner and the grader-shaped serving layer.
 | Path | Contents |
 | --- | --- |
 | `upstream/` | `ekzhang/resin` at `157eb81dbfe39b7b31948c0a2dcc65dcaa65d1a0`, unmodified (archive SHA-256 matches `[arms.resin].upstream_archive_sha256`) |
-| `muse/` | Model runner, kernels, paged plan, streaming server, launcher |
-| `deploy/` | Modal image, checkpoint download, probe, smoke and serving apps |
-| `scripts/` | Environment build, grader replay, benchmark client |
+| `muse/` | Model runner, kernels, paged plan, DFlash drafter and its context cache, streaming server, launcher |
+| `deploy/` | Modal image, checkpoint download, probe, smoke, speculation check and serving apps |
+| `scripts/` | Environment build, grader replay, benchmark client, calibration subset builder |
 | `results/` | Measurements and evidence |
 
 ## Build the serving environment

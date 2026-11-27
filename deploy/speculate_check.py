@@ -97,12 +97,14 @@ def check(
         prompt = list(case["prompt_token_ids"])
         expected = case["expected_completion"]
 
-        async def generate(ids: list[int], limit: int) -> tuple[list[int], str | None]:
+        async def generate(
+            ids: list[int], limit: int, stops: tuple[int, ...] = (200001, 200008)
+        ) -> tuple[list[int], str | None]:
             request_id, state = await service.submit(
                 ids,
                 SamplingParams(
                     max_output_tokens=limit,
-                    stop_token_ids=(200001, 200008),
+                    stop_token_ids=stops,
                     temperature=0.0,
                 ),
             )
@@ -204,7 +206,37 @@ def check(
             == expected["token_ids"],
         }
 
-        # 3. Concurrency: several speculative rows share one verified batch.
+        # 3. A stop token that lands inside a verified block. Every timed
+        # replay finishes by length, so this path needs its own test: the
+        # engine must truncate the committed prefix at the stop token and
+        # report the same tokens the target-only path does.
+        stop_index = min(37, max(1, len(baseline["token_ids"]) // 3))
+        stop_token = baseline["token_ids"][stop_index]
+        stops = (stop_token,)
+        runner._block_drafter = None
+        stop_reference = await generate(prompt, tokens, stops)
+        runner._block_drafter = drafter
+        stop_speculative = await generate(prompt, tokens, stops)
+        report["stop_inside_block"] = {
+            "stop_token": stop_token,
+            "stop_position": stop_index,
+            "target_only": {
+                "token_ids": stop_reference[0],
+                "finish_reason": stop_reference[1],
+            },
+            "speculative": {
+                "token_ids": stop_speculative[0],
+                "finish_reason": stop_speculative[1],
+            },
+            "identical": stop_reference == stop_speculative,
+            "stops_at_the_stop_token": (
+                bool(stop_speculative[0]) and stop_speculative[0][-1] == stop_token
+            ),
+            "emitted_nothing_after_the_stop": stop_token
+            not in stop_speculative[0][:-1],
+        }
+
+        # 4. Concurrency: several speculative rows share one verified batch.
         batch = await asyncio.gather(
             *(generate(prompt, tokens) for _ in range(concurrency))
         )

@@ -461,3 +461,42 @@ A sampled speculative path is possible (draft-token rejection sampling against
 the target distribution) but it is a different algorithm, and getting it subtly
 wrong would bias the output distribution in a way no token-equality check
 catches. Falling back is the honest behaviour for this submission.
+
+### 2026-11-27 09:19 — **Agent** — Two fixes from reviewing the context read path
+
+Reading back `muse/speculate.py` found two defects, neither able to change a
+served token but both worth fixing:
+
+- The shared-window bound was one position too low:
+  `sliding_window - block_size + 1` rather than `sliding_window - block_size`.
+  The newest query sits at `anchor + block_size - 1` and attends back
+  `sliding_window - 1` keys, so the window every query shares starts at
+  `anchor - (sliding_window - block_size)`. The old bound admitted one key the
+  newest query should not see. With the default 1024-entry ring the bound never
+  binds at all, since the window is 2048.
+- `read` gathered rows out of the ring and *then* sliced the prefix, so every
+  step moved each row's full capacity. At 64 sequences and a 1024-entry ring
+  that is about 1.3 GiB of copies per step against 168 MiB for a 128-token
+  context. Slicing before the gather moves only the bytes the step attends
+  over.
+
+### 2026-11-27 09:21 — **Agent** — Wider batch token budget rejected
+
+Optimization round two targeted the weakest scored condition, high-rate
+speculation off, where TPOT (mean 45 ms against a 50 ms target) is what misses
+targets. The hypothesis was that a larger `max_batch_tokens` would pack more
+prefill per step, spend less total time in prefill and leave more for decode.
+
+It does the opposite. At `max_batch_tokens` 8192 with the same 1024-token
+chunk and the same schedule (`results/bench-high-rate-batch8192.json`):
+
+| `max_batch_tokens` | Normalized latency | Share meeting targets | TPOT mean ms |
+| --- | --- | --- | --- |
+| 2048 (committed default) | 0.8884 | 0.632 | 45.1 |
+| 8192 | 1.0385 | 0.426 | 54.2 |
+
+Packing more prefill into one step lengthens the gap between consecutive decode
+steps for every running sequence, and that gap is exactly what TPOT measures;
+the GEMM efficiency gained does not pay for it. The default stands. The lever
+that *did* work on this condition is speculation, which cuts TPOT mean to
+18.9 ms and lifts the share meeting targets to 0.909.

@@ -1,0 +1,19 @@
+results/README.md
+  s_2163ab731aa1fe::t_114e5095c798be 45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "28e395c005528d6253a9a9d7fb6b0ccc67597cc8",
+  "prompts": {},
+  "sessions": {
+    "s_2163ab731aa1fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_2163ab731aa1fe",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

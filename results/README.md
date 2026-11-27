@@ -55,7 +55,9 @@ rescheduling it. Reuse stays off in the headline engine-only configuration, as
 this aggregate at about 5 %, which is the right noise floor for every
 single-run comparison in this directory.
 
-**The pinned grader will not score speculation on, for any engine.**
+**The pinned grader will not score speculation on** for any engine whose
+verification rounds differently from its decode path — which `protocol.md`
+says includes the vLLM baseline.
 `grader.grade` returns `speculation_parity_unverified` with a `None` score
 unless the speculation-on reply matches the engine's own speculation-off reply
 exactly, while `protocol.md` says "Exact token equality with the engine's own

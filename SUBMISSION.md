@@ -93,8 +93,11 @@ exactly. `protocol.md` says the opposite: "Exact token equality with the
 engine's own speculation-off output is not required ... The host reports those
 differences as a diagnostic."
 
-This build does not satisfy the grader's reading, and measurement says no
-engine that gains from speculation can:
+This build does not satisfy the grader's reading. Nor, on this evidence, is any
+engine likely to: gaining speed from speculation means verifying a block of
+query rows in one batched pass, which changes kernel shapes and therefore
+accumulation order relative to single-token decode, which is what produces the
+divergence.
 
 | Schedule | Requests differing | Identical prefix | Per-token divergence | Length/finish-reason diffs |
 | --- | --- | --- | --- | --- |

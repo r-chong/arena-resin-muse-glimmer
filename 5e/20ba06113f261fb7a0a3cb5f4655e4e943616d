@@ -1,0 +1,19 @@
+deploy/evaluate.py
+  s_f5ff86c916f0ab::t_95e88b090bca6d 305-312,329,331-336,338
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5e20ba06113f261fb7a0a3cb5f4655e4e943616d",
+  "prompts": {},
+  "sessions": {
+    "s_f5ff86c916f0ab": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_f5ff86c916f0ab",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

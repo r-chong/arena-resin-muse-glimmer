@@ -883,3 +883,38 @@ One structural comfort: the grader counts a mismatch only when the emitted
 token's reference logit is **strictly** below the reference maximum, and the
 logit softcap is monotonic, so it can create ties but never reorder greedy
 candidates. Genuine ties are free under the gate.
+
+### 2026-11-27 16:44 — **Agent** — High-rate gate passes with room, and the subsets explain themselves (run `ap-jBP3Rkl4afkTstfy7APwgU`)
+
+Three high-rate modes, 21-request subset
+(`results/calibration-high-rate-subset.json`):
+
+| Configuration | Mismatch rate | Mismatching tokens | Limit | Worst reply | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| Speculation off (headline) | 0.00217 | 4 / 1 840 | 0.005 | 0.0156 | pass, 2.3x inside |
+| Speculation on | 0.00217 | 4 / 1 840 | 0.005 | 0.0156 | pass, 2.3x inside |
+| Prefix reuse on | 0.00163 | 3 / 1 840 | 0.005 | 0.0156 | pass |
+
+The reported rates are exact fractions, so the underlying counts are
+recoverable, and they are small: the whole gate rests on **9, 10 and 3**
+mismatching tokens at low rate and **4, 4 and 3** at high rate. Even where the
+point estimate looks comfortable, the Poisson 95 % interval on four events
+reaches 0.43 %. Both subset files now carry the counts and the intervals
+instead of only the rates, because a rate of "0.00217" invites more confidence
+than four events deserve.
+
+**The high-rate rate is half the low-rate rate (0.22 % against 0.45–0.50 %),
+and that is a property of the prompts, not of the rate.** The two subsets are
+different request samples from different schedules, so they contain different
+numbers of near-ties. The same halving appears in the speculation parity
+measurement — 0.210 % divergence at high rate against 0.403 % at low rate — on
+the same two schedules. Two independent measurements, of two different
+quantities, moving together by the same factor is what you expect if both are
+counting the same underlying thing: tokens whose top-2 logits are close enough
+that any change in accumulation order flips them. It is not evidence that
+serving at 4.5 req/s is more accurate than serving at 1.15 req/s.
+
+The practical consequence is that **low rate is the harder gate for this
+engine**, and the low-rate full-trace run in flight is the one that decides
+whether this build passes. If it comes back near 0.5 % the honest conclusion is
+that this engine sits at the edge of the gate on prompt mixes like this one.

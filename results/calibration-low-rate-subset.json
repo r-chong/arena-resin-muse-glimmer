@@ -22,11 +22,12 @@
       "passes_bf16_gate": true,
       "configuration": "speculation OFF, prefix reuse OFF (headline engine-only configuration)",
       "mode_field_note": "the trace's own `mode` field reads 'off' for every row: grader.make_trace was called with a hardcoded mode until commit 899c2b0, after these replays. Read `configuration` instead; the token IDs are genuine.",
-      "approx_mismatch_events": 8.4,
       "poisson_95ci_on_rate": [
-        0.00146,
-        0.00754
-      ]
+        0.00156,
+        0.00744
+      ],
+      "generated_tokens": 2000,
+      "mismatching_tokens": 9
     },
     {
       "engine": "muse-resin-low-rate-spec",
@@ -40,11 +41,12 @@
       "passes_bf16_gate": true,
       "configuration": "speculation ON, 15 DFlash draft tokens, prefix reuse OFF",
       "mode_field_note": "the trace's own `mode` field reads 'off' for every row: grader.make_trace was called with a hardcoded mode until commit 899c2b0, after these replays. Read `configuration` instead; the token IDs are genuine.",
-      "approx_mismatch_events": 9.3,
       "poisson_95ci_on_rate": [
-        0.00179,
-        0.00821
-      ]
+        0.0019,
+        0.0081
+      ],
+      "generated_tokens": 2000,
+      "mismatching_tokens": 10
     },
     {
       "engine": "muse-resin-low-rate-reuse",
@@ -58,11 +60,12 @@
       "passes_bf16_gate": true,
       "configuration": "speculation OFF, cross-request prefix reuse ON",
       "mode_field_note": "the trace's own `mode` field reads 'off' for every row: grader.make_trace was called with a hardcoded mode until commit 899c2b0, after these replays. Read `configuration` instead; the token IDs are genuine.",
-      "approx_mismatch_events": 2.8,
       "poisson_95ci_on_rate": [
         0.0,
-        0.00326
-      ]
+        0.0032
+      ],
+      "generated_tokens": 2000,
+      "mismatching_tokens": 3
     }
   ],
   "reference_runtime": {

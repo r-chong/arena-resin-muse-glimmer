@@ -18,6 +18,7 @@ from torch import Tensor
 
 from muse.checkpoint import load_model, model_memory_bytes
 from muse.config import SLIDING_ATTENTION, MuseConfig
+from muse.drafter import load_drafter
 from muse.kernels import attention_prologue, rope_tables, sigmoid_gate
 from muse.plan import (
     DEFAULT_MAX_BATCH_TOKENS,
@@ -26,9 +27,11 @@ from muse.plan import (
     PagedAttentionPlan,
     PagedBatchPlan,
     build_paged_batch_plan,
+    expand_decode_batch,
     trim_window,
     window_retention_tokens,
 )
+from muse.speculate import BlockDrafter, DFlashContext
 from resin import (
     BatchPhase,
     CacheGroupLayout,
@@ -57,12 +60,20 @@ from resin.backend.speculative import SpeculativeStats
 from resin.backend.torch import use_default_dtype
 
 if TYPE_CHECKING:
+    import numpy.typing as npt
+
     from resin import BatchPlan, ForwardOutput
 
 GRAPH_WORKSPACE_BYTES = 128 * 1024 * 1024
 PREFILL_WORKSPACE_BYTES_PER_ELEMENT = 16
 DEFAULT_MAX_NUM_SEQS = 64
 DEFAULT_CONTEXT_LENGTH = 32768
+# Drafter context cached per sequence. The drafter slides over 2048 keys, but
+# every cached token costs 20 KiB of KV-pool budget per sequence, and the
+# development prompts are far shorter than the window, so the ring keeps the
+# most recent 1024 positions by default. A shorter ring only lowers the
+# acceptance rate on long prompts; it cannot change a served token.
+DRAFTER_CONTEXT_TOKENS = 1024
 
 
 def plan_kv_capacity(
@@ -181,6 +192,9 @@ class MuseGlimmerCudaRunner(CudaRunner):
         cuda_graph_decode: str = "full",
         cuda_graph_decode_shapes: object | None = None,
         speculative_draft_tokens: int = 0,
+        drafter: str | Path | None = None,
+        drafter_revision: str | None = None,
+        drafter_context_tokens: int = DRAFTER_CONTEXT_TOKENS,
     ) -> None:
         for name, value in (
             ("prefill_chunk_size", prefill_chunk_size),
@@ -202,10 +216,17 @@ class MuseGlimmerCudaRunner(CudaRunner):
             or batch_tokens < prefill_chunk_size
         ):
             raise ValueError("max_batch_tokens must be at least prefill_chunk_size")
+        if speculative_draft_tokens and drafter is None:
+            raise ValueError("speculative decoding requires a drafter checkpoint")
+        if drafter is not None and not speculative_draft_tokens:
+            raise ValueError("a drafter requires a positive speculative token count")
         if speculative_draft_tokens:
-            raise NotImplementedError(
-                "this build serves target-only decoding; see DECISIONS.md"
-            )
+            # Verification runs 'anchor + drafts' query rows per sequence
+            # through the ragged prefill path, which the decode graphs do not
+            # cover. Graphed single-token decode would need a second capture
+            # catalog that also exports drafter context, so this build serves
+            # the speculative configuration eagerly.
+            cuda_graph_decode = "disabled"
         super().__init__(
             device=device,
             label="Muse Glimmer",
@@ -228,6 +249,27 @@ class MuseGlimmerCudaRunner(CudaRunner):
             self.checkpoint_path, device=self.device, revision=revision
         )
         self.checkpoint_path = self._model_root(self.checkpoint_path, revision)
+        self._drafter = None
+        self.drafter_config = None
+        self.drafter_path: Path | None = None
+        self.raw_drafter_config: dict[str, Any] | None = None
+        if drafter is not None:
+            self._drafter, self.drafter_config, self.raw_drafter_config = load_drafter(
+                drafter, device=self.device, revision=drafter_revision
+            )
+            self.drafter_path = self._model_root(Path(drafter), drafter_revision)
+            if self.drafter_config.draft_tokens != speculative_draft_tokens:
+                raise ValueError(
+                    "the pinned drafter block holds "
+                    f"{self.drafter_config.draft_tokens} draft slots, but "
+                    f"{speculative_draft_tokens} were requested"
+                )
+            for name, mine, theirs in (
+                ("hidden_size", self.config.hidden_size, self.drafter_config.hidden_size),
+                ("head_dim", self.config.head_dim, self.drafter_config.head_dim),
+            ):
+                if mine != theirs:
+                    raise ValueError(f"drafter {name} {theirs} does not match {mine}")
         self.sliding_window = self.config.sliding_window
         self.context_length = min(context_length, self.config.max_position_embeddings)
         self.window_retention_tokens = window_retention_tokens(
@@ -244,13 +286,28 @@ class MuseGlimmerCudaRunner(CudaRunner):
         )
         self._configure_parallel_graphs(self._model, None)
 
+        # Verification scores `draft tokens + 1` rows per sequence, so the
+        # logit staging and the drafter's own context ring both come out of
+        # the static budget before the KV pool is sized.
+        width = self.speculative_draft_tokens + 1
+        self.drafter_context_bytes = (
+            0
+            if self.drafter_config is None
+            else DFlashContext.plan_bytes(
+                self.drafter_config,
+                slots=self.max_num_seqs,
+                context_tokens=drafter_context_tokens,
+            )
+        )
         workspace_bytes = (
             2 * GRAPH_WORKSPACE_BYTES
             + self._prefill_workspace_bytes()
             + self.config.vocab_size
             * max(self.max_num_seqs, 1)
+            * width
             * torch.bfloat16.itemsize
             * 2
+            + self.drafter_context_bytes
         )
         torch.cuda.synchronize(self.device)
         free_memory, total_memory = torch.cuda.mem_get_info(self.device)
@@ -332,6 +389,40 @@ class MuseGlimmerCudaRunner(CudaRunner):
         self._query_buffers: dict[int, Tensor] = {}
         self._build_attention_wrappers()
         self._prefill_feed_forward = self._configure_feed_forward_graphs()
+
+        # Drafter state last: the context ring is already reserved above, and
+        # the export layers are the hidden states the drafter conditions on.
+        self._export_layers: tuple[int, ...] = ()
+        self._context: DFlashContext | None = None
+        self._block_drafter: BlockDrafter | None = None
+        if self._drafter is not None and self.drafter_config is not None:
+            exported = tuple(
+                index - 1 for index in self.drafter_config.target_layer_ids
+            )
+            if any(
+                index < 0 or index >= self.config.num_hidden_layers
+                for index in exported
+            ):
+                raise ValueError("drafter target_layer_ids fall outside the target")
+            # `target_layer_ids` index the reference's hidden-state tuple,
+            # whose entry k is the output of layer k - 1.
+            self._export_layers = exported
+            self._context = DFlashContext(
+                self._drafter,
+                self.drafter_config,
+                device=self.device,
+                slots=self.max_num_seqs,
+                context_tokens=drafter_context_tokens,
+            )
+            self._block_drafter = BlockDrafter(
+                self._drafter,
+                self.drafter_config,
+                self._context,
+                cos=self._cos,
+                sin=self._sin,
+                embed=self._model.embed_tokens,
+                logits=self._model.logits,
+            )
 
     # ------------------------------------------------------------------ setup
 
@@ -467,6 +558,7 @@ class MuseGlimmerCudaRunner(CudaRunner):
         full: DevicePagedPlan,
         local_wrapper: Any,
         global_wrapper: Any,
+        export: list[Tensor] | None = None,
     ) -> Tensor:
         config = self.config
         tokens = hidden.shape[0]
@@ -512,6 +604,10 @@ class MuseGlimmerCudaRunner(CudaRunner):
                 attention.o_proj(gated), residual=hidden
             )
             hidden = self._prefill_feed_forward[index](hidden)
+            if export is not None and index in self._export_layers:
+                # Each block returns a fresh tensor, so keeping the reference
+                # costs nothing and copies nothing.
+                export.append(hidden)
         return self._model.language_model.norm(hidden)
 
     @staticmethod
@@ -519,7 +615,12 @@ class MuseGlimmerCudaRunner(CudaRunner):
         normalized = layer.pre_feedforward_layernorm(hidden)
         return layer.post_feedforward_layernorm(layer.mlp(normalized), residual=hidden)
 
-    def _eager_transformer(self, native: BatchPlan, batch: PagedBatchPlan) -> Tensor:
+    def _eager_transformer(
+        self,
+        native: BatchPlan,
+        batch: PagedBatchPlan,
+        export: list[Tensor] | None = None,
+    ) -> Tensor:
         token_ids = torch.as_tensor(
             batch.token_ids, dtype=torch.int64, device=self.device
         )
@@ -536,7 +637,13 @@ class MuseGlimmerCudaRunner(CudaRunner):
             else nullcontext()
         ):
             return self._run_transformer(
-                hidden, positions, local, full, local_wrapper, global_wrapper
+                hidden,
+                positions,
+                local,
+                full,
+                local_wrapper,
+                global_wrapper,
+                export=export,
             )
 
     # ----------------------------------------------------------- cuda graphs
@@ -771,15 +878,174 @@ class MuseGlimmerCudaRunner(CudaRunner):
 
     # --------------------------------------------------------------- stepping
 
-    def _build_batch_plan(self, plan: BatchPlan) -> PagedBatchPlan:
+    def _build_batch_plan(
+        self, plan: BatchPlan, *, lookahead: int = 0
+    ) -> PagedBatchPlan:
         batch = build_paged_batch_plan(
-            plan, self.cache_layout, prefill_chunk_size=self.prefill_chunk_size
+            plan,
+            self.cache_layout,
+            prefill_chunk_size=self.prefill_chunk_size,
+            decode_lookahead=lookahead,
         )
         if batch.phase == BatchPhase.DECODE:
             # Decode reads one window, so drop whole stale sliding pages before
-            # they enter the attention plan or a graph page table.
-            batch = replace(batch, local=trim_window(batch.local, self.sliding_window))
+            # they enter the attention plan or a graph page table. A verified
+            # block's oldest query sits `lookahead` positions behind its
+            # newest, so its window needs that many more keys retained.
+            batch = replace(
+                batch,
+                local=trim_window(batch.local, self.sliding_window + lookahead),
+            )
         return batch
+
+    # ----------------------------------------------------------- speculation
+
+    def _assign_context_slots(
+        self, native: BatchPlan
+    ) -> "npt.NDArray[np.int64] | None":
+        """Give every sequence in the batch a drafter context row."""
+
+        context = self._context
+        if context is None:
+            return None
+        slots, fresh = context.table.assign(np.asarray(native.sequence_ids))
+        # A recycled row must not expose a previous sequence's context.
+        context.clear(fresh)
+        return slots
+
+    def _store_context(
+        self,
+        export: list[Tensor],
+        take: "npt.NDArray[np.int64]",
+        positions: "npt.NDArray[np.int64]",
+        slots: "npt.NDArray[np.int64]",
+    ) -> None:
+        """Cache the drafter's view of committed target hidden states."""
+
+        context = self._context
+        if context is None or len(take) == 0:
+            return
+        if len(export) != len(self._export_layers):
+            raise RuntimeError("the target forward did not export every layer")
+        index = torch.as_tensor(take, dtype=torch.int64, device=self.device)
+        hidden = torch.cat(
+            [part.index_select(0, index) for part in export], dim=-1
+        )
+        device_positions = torch.as_tensor(
+            positions, dtype=torch.int64, device=self.device
+        )
+        context.store(
+            hidden,
+            device_positions,
+            torch.as_tensor(slots, dtype=torch.int64, device=self.device),
+            self._cos[device_positions],
+            self._sin[device_positions],
+        )
+
+    def _store_batch_context(
+        self,
+        export: list[Tensor],
+        batch: PagedBatchPlan,
+        slots: "npt.NDArray[np.int64]",
+    ) -> None:
+        """Cache a prompt chunk's trailing context, which the drafter can read.
+
+        Only the newest `capacity` tokens of a chunk are kept: the ring could
+        not hold more, and writing a position twice in one call would leave the
+        winner unspecified.
+        """
+
+        context = self._context
+        if context is None:
+            return
+        indptr = batch.token_indptr
+        take: list[int] = []
+        rows: list[int] = []
+        for row in range(len(indptr) - 1):
+            start, end = int(indptr[row]), int(indptr[row + 1])
+            kept = min(end - start, context.capacity)
+            take.extend(range(end - kept, end))
+            rows.extend([int(slots[row])] * kept)
+        selection = np.asarray(take, dtype=np.int64)
+        self._store_context(
+            export,
+            selection,
+            batch.positions[selection].astype(np.int64, copy=False),
+            np.asarray(rows, dtype=np.int64),
+        )
+
+    def _speculative_forward(
+        self, native: BatchPlan, batch: PagedBatchPlan
+    ) -> "ForwardOutput | None":
+        """Draft a block, verify it in one target pass and commit the prefix.
+
+        Returns `None` whenever the batch cannot take the speculative path, so
+        the caller falls back to ordinary target-only decode.
+        """
+
+        context, drafter = self._context, self._block_drafter
+        if context is None or drafter is None:
+            return None
+        if native.needs_logprobs or native.needs_prompt_logprobs:
+            # Scoring a verified block would need per-column logprobs the
+            # target-only path already produces correctly.
+            return None
+        lookahead = self.speculative_draft_tokens
+        try:
+            leased = self._build_batch_plan(native, lookahead=lookahead)
+        except ValueError:
+            # The Engine reserved a single step; decode one token instead.
+            return None
+        anchors = leased.positions
+        if anchors.size == 0 or int(anchors.min()) <= 0:
+            return None
+        rows = len(leased.token_indptr) - 1
+        slots = self._assign_context_slots(native)
+        assert slots is not None
+        width = lookahead + 1
+        device_slots = torch.as_tensor(slots, dtype=torch.int64, device=self.device)
+        device_anchors = torch.as_tensor(
+            anchors, dtype=torch.int64, device=self.device
+        )
+        with use_default_dtype(torch.bfloat16), torch.device(self.device):
+            drafts = (
+                drafter.draft(
+                    torch.as_tensor(
+                        leased.token_ids, dtype=torch.int64, device=self.device
+                    ),
+                    device_anchors,
+                    device_slots,
+                    min(context.capacity, int(anchors.max())),
+                )
+                .cpu()
+                .numpy()
+            )
+            try:
+                expanded = expand_decode_batch(leased, drafts)
+            except ValueError:
+                return None
+            export: list[Tensor] = []
+            hidden = self._eager_transformer(native, expanded, export)
+            targets = (
+                self._model.logits(hidden).argmax(dim=-1).view(rows, width).cpu().numpy()
+            )
+        acceptance = self._speculation.accept(drafts.tolist(), targets.tolist())
+        take: list[int] = []
+        positions: list[int] = []
+        owners: list[int] = []
+        for row, processed in enumerate(acceptance.processed_counts):
+            start = row * width
+            anchor = int(anchors[row])
+            take.extend(range(start, start + processed))
+            positions.extend(range(anchor, anchor + processed))
+            owners.extend([int(slots[row])] * processed)
+        self._store_context(
+            export,
+            np.asarray(take, dtype=np.int64),
+            np.asarray(positions, dtype=np.int64),
+            np.asarray(owners, dtype=np.int64),
+        )
+        return token_output(acceptance.token_rows)
 
     @torch.inference_mode()
     @observe_execution
@@ -788,22 +1054,33 @@ class MuseGlimmerCudaRunner(CudaRunner):
         batch = self._build_batch_plan(plan)
         with self._cuda_failure:
             if batch.phase == BatchPhase.DECODE:
+                if self._block_drafter is not None:
+                    verified = self._speculative_forward(plan, batch)
+                    if verified is not None:
+                        return verified
                 graphed = self._graph_forward(plan, batch)
                 if graphed is not None:
                     return graphed
+            # Every committed token feeds the drafter's context, including the
+            # prompt and any step that fell back to target-only decode.
+            slots = self._assign_context_slots(plan)
+            export: list[Tensor] | None = None if slots is None else []
             with use_default_dtype(torch.bfloat16), torch.device(self.device):
-                hidden = self._eager_transformer(plan, batch)
+                hidden = self._eager_transformer(plan, batch, export)
                 last = torch.as_tensor(
                     batch.last_token_indices, dtype=torch.int64, device=self.device
                 )
                 logits = self._model.logits(hidden[last])
                 scores = prompt_scores(plan, hidden, self._model.logits)
-                return format_output(
+                output = format_output(
                     logits,
                     self._sampler(logits, plan),
                     plan,
                     prompt_logprobs=scores,
                 )
+            if export is not None and slots is not None:
+                self._store_batch_context(export, batch, slots)
+            return output
 
 
 __all__ = ["MuseGlimmerCudaRunner", "MuseKvArena", "plan_kv_capacity"]

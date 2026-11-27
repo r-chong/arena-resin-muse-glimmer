@@ -19,7 +19,11 @@ from pathlib import Path
 
 from muse.config import CHECKPOINT_REVISION, DRAFTER_REVISION
 from muse.plan import DEFAULT_MAX_BATCH_TOKENS, PREFILL_CHUNK_SIZE
-from muse.runner import DEFAULT_CONTEXT_LENGTH, DEFAULT_MAX_NUM_SEQS
+from muse.runner import (
+    DEFAULT_CONTEXT_LENGTH,
+    DEFAULT_MAX_NUM_SEQS,
+    DRAFTER_CONTEXT_TOKENS,
+)
 from muse.server import MODEL_ALIAS, CompletionServer, load_tokenizer, serve
 
 WARMUP_PROMPT_TOKENS = 512
@@ -77,6 +81,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--drafter", default=os.environ.get("MUSE_DRAFTER"))
     parser.add_argument("--drafter-revision", default=DRAFTER_REVISION)
     parser.add_argument(
+        "--drafter-context-tokens",
+        type=int,
+        default=DRAFTER_CONTEXT_TOKENS,
+        help="per-sequence target hidden states the drafter may read",
+    )
+    parser.add_argument(
         "--warmup-requests",
         type=int,
         default=4,
@@ -103,6 +113,9 @@ def build_runner(options: argparse.Namespace):
         cuda_graph_prefill=options.cuda_graph_prefill,
         cuda_graph_decode=options.cuda_graph_decode,
         speculative_draft_tokens=options.speculative_draft_tokens,
+        drafter=options.drafter,
+        drafter_revision=options.drafter_revision,
+        drafter_context_tokens=options.drafter_context_tokens,
     )
 
 

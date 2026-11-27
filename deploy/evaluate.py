@@ -178,6 +178,12 @@ def bench(
             kernels.commit()
         await http.cleanup()
         await service.close()
+        # Persist the report next to the trace: `modal run` can lose a return
+        # value to a log timeout, and these numbers are the measurement.
+        Path("/out/reports").mkdir(parents=True, exist_ok=True)
+        Path(f"/out/reports/{label}.json").write_text(
+            json.dumps(report, indent=2, default=str) + "\n"
+        )
         results.commit()
         return report
 

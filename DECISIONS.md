@@ -254,3 +254,37 @@ Modal rejects that with `InvalidError`. The failure was entirely local, so it
 cost nothing, but it is why the scored gate went unmeasured. `evaluate.py` now
 builds both evaluation images through one `_evaluation_image(*extra)` helper
 that installs extra packages *before* mounting the engine source.
+
+### 2026-11-27 08:55 — **Agent** — High-rate replay, and the prefill chunk retune measured
+
+The protocol scores each configuration at 1.15 and 4.5 requests per second, so
+the untested high-rate regime came first. Both runs replay the identical
+240-request seed-42 schedule (`workload_reused_from`), speculation and
+cross-request reuse off.
+
+| Prefill chunk | TTFT mean / p90 / p99 ms | TPOT mean / p90 ms | Normalized latency (geomean, lower better) | Share meeting targets |
+| --- | --- | --- | --- | --- |
+| 4096 | 207 / 620 / 1022 | 41.3 / 58.7 | 0.8914 | 0.624 |
+| 1024 (committed default) | 176 / 512 / 1117 | 45.1 / 65.4 | 0.8884 | 0.6322 |
+
+Neither run produced a single error on 242 requests and 21 344 output tokens.
+The 1024 chunk trades decode step time for first-token latency and comes out
+marginally ahead on both scored aggregates, so the committed default stands —
+now with evidence behind it rather than reasoning. Low rate for comparison:
+geomean 0.5267 and 0.975 of requests meeting both targets.
+
+The interesting number is the gap between the regimes. At 4.5 req/s mean TPOT
+is 41–45 ms while a pure decode step measures 23–25 ms, so roughly 45 % of
+wall-clock goes to interleaved prefill rather than to decode throughput: the
+decode profile reaches 663 output tokens/s at 16 rows and 1264 at 32, far above
+the 410 tokens/s this schedule asks for. The remaining high-rate headroom is in
+prefill/decode interleaving, not in the decode kernels, which already run at
+90 % of the measured bandwidth floor. Chunk size alone does not move it, and
+`max_batch_tokens` is the next lever; this session did not get to it.
+
+A Modal note: `modal run file.py::function` loses the function's return value
+when the client times out waiting for final logs, which cost the first
+high-rate report. `deploy/evaluate.py` now writes every report to
+`/out/reports/<label>.json` before returning, and the 4096 summary in
+`results/bench-high-rate-chunk4096.json` was recomputed from the stored trace
+and workload, which are the measurement of record either way.

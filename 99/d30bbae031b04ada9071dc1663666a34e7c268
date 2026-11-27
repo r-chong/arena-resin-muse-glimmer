@@ -1,0 +1,19 @@
+SUBMISSION.md
+  s_eab74e0703df20::t_3c080a83e658c6 158-175,213-243,259-269
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "99d30bbae031b04ada9071dc1663666a34e7c268",
+  "prompts": {},
+  "sessions": {
+    "s_eab74e0703df20": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_eab74e0703df20",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

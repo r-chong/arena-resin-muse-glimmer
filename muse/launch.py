@@ -40,6 +40,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--context-length", type=int, default=DEFAULT_CONTEXT_LENGTH)
     parser.add_argument("--max-num-seqs", type=int, default=DEFAULT_MAX_NUM_SEQS)
     parser.add_argument("--prefill-chunk-size", type=int, default=PREFILL_CHUNK_SIZE)
+    parser.add_argument(
+        "--max-batch-tokens",
+        type=int,
+        default=None,
+        help="tokens per prefill batch; defaults to the per-request chunk",
+    )
     parser.add_argument("--static-memory-fraction", type=float, default=0.93)
     parser.add_argument("--cache-parent-capacity", type=int, default=None)
     parser.add_argument(
@@ -89,6 +95,7 @@ def build_runner(options: argparse.Namespace):
         device=options.device,
         revision=options.revision,
         prefill_chunk_size=options.prefill_chunk_size,
+        max_batch_tokens=options.max_batch_tokens,
         max_num_seqs=options.max_num_seqs,
         context_length=options.context_length,
         cache_parent_capacity=options.cache_parent_capacity,
@@ -146,6 +153,7 @@ async def main_async(options: argparse.Namespace) -> int:
         "cache_gib": round(runner.cache_capacity_plan.allocation_bytes / 2**30, 2),
         "context_length": runner.context_length,
         "prefill_chunk_size": runner.prefill_chunk_size,
+        "max_batch_tokens": runner.max_batch_tokens,
         "sliding_page_capacity": runner.local_graph_page_capacity,
     }
     print(json.dumps(report), flush=True)
@@ -172,7 +180,7 @@ async def main_async(options: argparse.Namespace) -> int:
         prefix_cache=options.prefix_cache,
         enable_overlap=options.overlap,
         scheduler_config=SchedulerConfig(
-            max_batch_tokens=runner.prefill_chunk_size,
+            max_batch_tokens=runner.max_batch_tokens,
             prefill_chunk_size=runner.prefill_chunk_size,
         ),
     )

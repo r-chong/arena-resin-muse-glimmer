@@ -97,7 +97,7 @@ def smoke(
             max_running_requests=max_num_seqs,
             prefix_cache=prefix_cache,
             scheduler_config=SchedulerConfig(
-                max_batch_tokens=runner.prefill_chunk_size,
+                max_batch_tokens=runner.max_batch_tokens,
                 prefill_chunk_size=runner.prefill_chunk_size,
             ),
         )

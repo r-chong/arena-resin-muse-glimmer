@@ -48,6 +48,7 @@ def bench(
     prefill_chunk_size: int = 4096,
     max_num_seqs: int = 64,
     max_tokens_scale: float = 1.0,
+    workload_label: str | None = None,
     publish_kernels: bool = True,
 ) -> str:
     import asyncio
@@ -91,15 +92,21 @@ def bench(
             kernels.commit()
 
         tokenizer = load_tokenizer(CHECKPOINT)
-        workload = build_workload(
-            tokenizer,
-            count=count,
-            rate=rate,
-            seed=seed,
-            checkpoint_revision=Path(CHECKPOINT).name,
-            max_tokens_scale=max_tokens_scale,
-        )
         Path("/out/workloads").mkdir(parents=True, exist_ok=True)
+        source = Path(f"/out/workloads/{workload_label or label}.json")
+        if workload_label and source.is_file():
+            # Reuse an existing schedule so paired runs replay identical input.
+            workload = json.loads(source.read_text())
+            report["workload_reused_from"] = str(source)
+        else:
+            workload = build_workload(
+                tokenizer,
+                count=count,
+                rate=rate,
+                seed=seed,
+                checkpoint_revision=Path(CHECKPOINT).name,
+                max_tokens_scale=max_tokens_scale,
+            )
         workload_path = f"/out/workloads/{label}.json"
         report["workload_sha256"] = write_workload(workload_path, workload)
         report["workload"] = summarize(workload)
@@ -110,7 +117,7 @@ def bench(
             max_running_requests=max_num_seqs,
             prefix_cache=prefix_cache,
             scheduler_config=SchedulerConfig(
-                max_batch_tokens=runner.prefill_chunk_size,
+                max_batch_tokens=runner.max_batch_tokens,
                 prefill_chunk_size=runner.prefill_chunk_size,
             ),
         )
@@ -152,6 +159,10 @@ def bench(
         report["summary"] = _summarize_rows(loaded, rows)
         report["engine_metrics"] = str(service.engine.metrics_snapshot())[:1200]
         report["prefix_cache_stats"] = service.engine.prefix_cache_stats
+        if publish_kernels:
+            # Prefill wrappers compile during warmup, after graph capture.
+            report["kernels"] |= kernel_cache.publish()
+            kernels.commit()
         await http.cleanup()
         await service.close()
         results.commit()
@@ -268,9 +279,24 @@ def main(
     label: str = "low-rate",
     rate: float = 1.15,
     count: int = 120,
+    seed: int = 42,
     prefix_cache: bool = False,
+    prefill_chunk_size: int = 4096,
+    max_num_seqs: int = 64,
+    workload_label: str = "",
     check_reference: bool = True,
 ):
-    print(bench.remote(label, rate=rate, count=count, prefix_cache=prefix_cache))
+    print(
+        bench.remote(
+            label,
+            rate=rate,
+            count=count,
+            seed=seed,
+            prefix_cache=prefix_cache,
+            prefill_chunk_size=prefill_chunk_size,
+            max_num_seqs=max_num_seqs,
+            workload_label=workload_label or None,
+        )
+    )
     if check_reference:
         print(reference.remote(label))

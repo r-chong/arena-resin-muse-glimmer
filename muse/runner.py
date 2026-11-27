@@ -171,6 +171,7 @@ class MuseGlimmerCudaRunner(CudaRunner):
         device: str | torch.device,
         revision: str | None = None,
         prefill_chunk_size: int = PREFILL_CHUNK_SIZE,
+        max_batch_tokens: int | None = None,
         max_num_seqs: int = DEFAULT_MAX_NUM_SEQS,
         context_length: int = DEFAULT_CONTEXT_LENGTH,
         cache_parent_capacity: int | None = None,
@@ -189,6 +190,13 @@ class MuseGlimmerCudaRunner(CudaRunner):
                 raise ValueError(f"{name} must be a positive integer")
         if prefill_chunk_size % PAGE_SIZE:
             raise ValueError(f"prefill_chunk_size must be a multiple of {PAGE_SIZE}")
+        batch_tokens = prefill_chunk_size if max_batch_tokens is None else max_batch_tokens
+        if (
+            isinstance(batch_tokens, bool)
+            or not isinstance(batch_tokens, int)
+            or batch_tokens < prefill_chunk_size
+        ):
+            raise ValueError("max_batch_tokens must be at least prefill_chunk_size")
         if speculative_draft_tokens:
             raise NotImplementedError(
                 "this build serves target-only decoding; see DECISIONS.md"
@@ -201,6 +209,11 @@ class MuseGlimmerCudaRunner(CudaRunner):
             cuda_graph_decode=cuda_graph_decode,
         )
         self.prefill_chunk_size = prefill_chunk_size
+        # A prefill batch may carry several requests' chunks. Keeping the
+        # per-request chunk small lets a short arrival share a batch with a long
+        # prompt instead of waiting for it, while the wider batch budget keeps
+        # the projections in their efficient GEMM regime.
+        self.max_batch_tokens = batch_tokens
         self.max_num_seqs = max_num_seqs
         self.speculative_draft_tokens = speculative_draft_tokens
         self._speculation = SpeculativeStats(speculative_draft_tokens)
@@ -295,7 +308,7 @@ class MuseGlimmerCudaRunner(CudaRunner):
             ],
         )
         self.runner_config = RunnerConfig(
-            max_batch_tokens=prefill_chunk_size,
+            max_batch_tokens=self.max_batch_tokens,
             prefill_chunk_size=prefill_chunk_size,
             continuation_prefill=True,
             max_accepted_per_step=speculative_draft_tokens + 1,
@@ -325,7 +338,7 @@ class MuseGlimmerCudaRunner(CudaRunner):
 
     def _prefill_workspace_bytes(self) -> int:
         return (
-            self.prefill_chunk_size
+            self.max_batch_tokens
             * self.config.num_attention_heads
             * self.config.head_dim
             * PREFILL_WORKSPACE_BYTES_PER_ELEMENT
@@ -361,7 +374,7 @@ class MuseGlimmerCudaRunner(CudaRunner):
                 for layer in self._model.language_model.layers
             ),
             hidden_size=self.config.hidden_size,
-            max_tokens=self.prefill_chunk_size,
+            max_tokens=self.max_batch_tokens,
         )
 
     @property

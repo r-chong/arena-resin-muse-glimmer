@@ -109,3 +109,22 @@ Other endpoints: `GET /health`, `GET /v1/models`, `GET /metrics`.
 | `--cuda-graph-decode` | `full` | Graphed decode; `disabled` for debugging |
 | `--cuda-graph-prefill` | `disabled` | Graphed prefill feed-forward regions |
 | `--warmup-requests` | 4 | Untimed requests issued before the port opens |
+
+## Tests
+
+`python -m pytest -q tests/` covers the pure-Python pieces without a GPU:
+incremental detokenization against a full reference decode (including
+multi-byte characters split across tokens and 200 randomized streams), the
+sliding-window plan trimming invariants, and the development workload builder's
+arrival model and multi-turn prefixes. `tests/test_plan.py` skips where the
+engine stack (Resin's Rust extension) is not installed.
+
+GPU validation runs on Modal:
+
+| Command | What it checks |
+| --- | --- |
+| `modal run deploy/probe.py` | Pinned stack, GPU identity, checkpoint tensor names |
+| `modal run deploy/smoke.py` | Fixture replay through the grader's own client: tokens, text, finish reason, usage, concurrency |
+| `modal run deploy/evaluate.py --label L --rate R` | Timed development replay, then the teacher-forced reference mismatch rate |
+| `modal run deploy/decode_profile.py` | Decode step time against the projection-GEMM and bandwidth floors |
+| `modal run deploy/audit.py` | Installed packages; confirms no forbidden package is present |

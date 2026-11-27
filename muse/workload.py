@@ -176,6 +176,39 @@ MAX_TOKENS = {
     "math": 160,
     "long_multi_turn": 64,
 }
+# Later turns of these categories arrive after a gamma think time.
+MULTI_TURN = {"chat": (1, 2), "long_multi_turn": (1, 2)}
+THINK_SECONDS = 4.0
+FOLLOW_UPS = (
+    "Can you expand on the second point?",
+    "Summarize that in two sentences.",
+)
+ASSISTANT_REPLY = "Here is a brief answer that continues the conversation."
+
+
+def render(tokenizer: Any, messages: list[dict[str, str]]) -> list[int]:
+    """Tokenize one conversation with the checkpoint's own chat template.
+
+    `apply_chat_template` returns a mapping, a nested list or a tensor
+    depending on the installed defaults; normalize all of them to flat IDs.
+    """
+
+    rendered = tokenizer.apply_chat_template(
+        messages, tokenize=True, add_generation_prompt=True
+    )
+    if hasattr(rendered, "keys") and "input_ids" in rendered:
+        rendered = rendered["input_ids"]
+    if hasattr(rendered, "tolist"):
+        rendered = rendered.tolist()
+    while (
+        isinstance(rendered, (list, tuple))
+        and rendered
+        and isinstance(rendered[0], (list, tuple))
+    ):
+        rendered = rendered[0]
+    if not isinstance(rendered, (list, tuple)) or not rendered:
+        raise RuntimeError(f"chat template produced {type(rendered)!r}")
+    return [int(value) for value in rendered]
 
 
 def build_workload(
@@ -190,15 +223,25 @@ def build_workload(
     dispatch_slack_ms: float = 250.0,
     max_tokens_scale: float = 1.0,
 ) -> dict[str, Any]:
-    """Render `count` development requests on a gamma arrival schedule."""
+    """Render about `count` development requests on a gamma arrival schedule.
+
+    Chat and long multi-turn sessions contribute several requests: a later turn
+    extends the previous turn's prompt with a synthetic assistant reply, so the
+    schedule contains the shared prefixes the reuse diagnostic needs. Turns are
+    delayed by gamma think times and dropped past the arrival window, as HLS
+    does.
+    """
 
     generator = np.random.default_rng(seed)
+    window_ms = 1000.0 * count / rate
     categories: list[str] = []
     for category, share in MIX:
-        categories.extend([category] * max(1, round(count * share)))
-    categories = categories[:count]
-    while len(categories) < count:
-        categories.append("function_call")
+        turns = 1
+        if category in MULTI_TURN:
+            low, high = MULTI_TURN[category]
+            turns = 1 + (low + high) / 2
+        sessions = max(1, round(count * share / turns))
+        categories.extend([category] * sessions)
     generator.shuffle(categories)
 
     counters: dict[str, int] = {}
@@ -207,27 +250,39 @@ def build_workload(
     for index, category in enumerate(categories):
         position = counters.get(category, 0)
         counters[category] = position + 1
-        token_ids = tokenizer.apply_chat_template(
-            _messages(category, position),
-            tokenize=True,
-            add_generation_prompt=True,
-        )
-        if not isinstance(token_ids, list) or not token_ids:
-            raise RuntimeError("chat template did not tokenize to a token list")
-        if isinstance(token_ids[0], list):
-            token_ids = token_ids[0]
-        arrival += float(
-            gamma_gaps(1, rate, VARIATION[category], generator)[0]
-        )
-        requests.append(
-            WorkloadRequest(
-                id=f"dev-{index:04d}-{category}",
-                category=category,
-                arrival_ms=arrival,
-                prompt_token_ids=[int(value) for value in token_ids],
-                max_tokens=max(1, round(MAX_TOKENS[category] * max_tokens_scale)),
+        arrival += float(gamma_gaps(1, rate, VARIATION[category], generator)[0])
+        if arrival > window_ms:
+            break
+        messages = _messages(category, position)
+        follow_ups = 0
+        if category in MULTI_TURN:
+            low, high = MULTI_TURN[category]
+            follow_ups = int(generator.integers(low, high + 1))
+        turn_time = arrival
+        for turn in range(follow_ups + 1):
+            if turn:
+                messages = [
+                    *messages,
+                    {"role": "assistant", "content": ASSISTANT_REPLY},
+                    {"role": "user", "content": FOLLOW_UPS[(turn - 1) % len(FOLLOW_UPS)]},
+                ]
+                think = float(
+                    gamma_gaps(1, 1.0 / THINK_SECONDS, 1.0, generator)[0]
+                )
+                turn_time += think
+                # HLS drops turns that would arrive after the window.
+                if turn_time > window_ms:
+                    break
+            requests.append(
+                WorkloadRequest(
+                    id=f"dev-{index:04d}-t{turn}-{category}",
+                    category=category,
+                    arrival_ms=turn_time,
+                    prompt_token_ids=render(tokenizer, messages),
+                    max_tokens=max(1, round(MAX_TOKENS[category] * max_tokens_scale)),
+                )
             )
-        )
+    requests.sort(key=lambda request: request.arrival_ms)
     return {
         "version": 1,
         "model": model,
@@ -247,9 +302,15 @@ def write_workload(path: str | Path, workload: dict[str, Any]) -> str:
 
 def summarize(workload: dict[str, Any]) -> dict[str, Any]:
     lengths = [len(row["prompt_token_ids"]) for row in workload["requests"]]
+    categories: dict[str, int] = {}
+    for row in workload["requests"]:
+        categories[row["id"].rsplit("-", 1)[-1]] = (
+            categories.get(row["id"].rsplit("-", 1)[-1], 0) + 1
+        )
     window = workload["requests"][-1]["arrival_ms"] / 1000.0 if lengths else 0.0
     return {
         "requests": len(lengths),
+        "categories": categories,
         "window_s": round(window, 2),
         "offered_rate": round(len(lengths) / window, 3) if window else None,
         "prompt_tokens_total": sum(lengths),
@@ -268,6 +329,7 @@ __all__ = [
     "WorkloadRequest",
     "build_workload",
     "gamma_gaps",
+    "render",
     "summarize",
     "write_workload",
 ]

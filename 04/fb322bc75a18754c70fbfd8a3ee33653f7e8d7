@@ -1,0 +1,21 @@
+DECISIONS.md
+  s_e6861920e5ac50::t_f709bbb5035eac 672-710
+results/launch-check.json
+  s_e6861920e5ac50::t_bffa2cc81062cb 1-160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "04fb322bc75a18754c70fbfd8a3ee33653f7e8d7",
+  "prompts": {},
+  "sessions": {
+    "s_e6861920e5ac50": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_e6861920e5ac50",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

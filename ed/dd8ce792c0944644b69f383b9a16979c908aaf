@@ -1,0 +1,21 @@
+results/README.md
+  s_2e7ab1e9a64809::t_ab42ef0f9d3d34 19-21,45-66
+results/bench-high-rate-chunk512.json
+  s_2e7ab1e9a64809::t_255d9dfba68ee1 1-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "eddd8ce792c0944644b69f383b9a16979c908aaf",
+  "prompts": {},
+  "sessions": {
+    "s_2e7ab1e9a64809": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_2e7ab1e9a64809",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

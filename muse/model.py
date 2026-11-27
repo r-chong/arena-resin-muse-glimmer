@@ -15,7 +15,7 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 from muse.config import SLIDING_ATTENTION, MuseConfig
-from muse.kernels import rms_norm, softcap_
+from muse.kernels import rms_norm, softcap_, swiglu
 
 
 class MuseNorm(nn.Module):
@@ -105,6 +105,7 @@ class MuseMLP(nn.Module):
     def __init__(self, config: MuseConfig) -> None:
         super().__init__()
         kwargs = {"bias": False, "dtype": torch.bfloat16}
+        self.intermediate_size = config.intermediate_size
         self.gate_proj = nn.Linear(
             config.hidden_size, config.intermediate_size, **kwargs
         )
@@ -132,8 +133,16 @@ class MuseMLP(nn.Module):
     def forward(self, hidden: Tensor) -> Tensor:
         if self.packed_proj is None:
             raise RuntimeError("feed-forward must be packed before inference")
-        gate, up = self.packed_proj(hidden).chunk(2, dim=-1)
-        return self.down_proj(F.silu(gate) * up)
+        packed = self.packed_proj(hidden)
+        activated = swiglu(
+            packed,
+            torch.empty(
+                (packed.shape[0], self.intermediate_size),
+                dtype=packed.dtype,
+                device=packed.device,
+            ),
+        )
+        return self.down_proj(activated)
 
 
 class MuseDecoderLayer(nn.Module):

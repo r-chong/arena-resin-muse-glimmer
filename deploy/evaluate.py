@@ -25,6 +25,10 @@ image = (
     .env(KERNEL_ENV)
     .add_local_python_source("muse", "deploy")
 )
+# `grader.reference.HFReference` loads the checkpoint with `device_map`, which
+# transformers routes through `accelerate`. It is a host-side diagnostic, so it
+# is added to this evaluation image only and never to the serving stack.
+reference_image = image.pip_install("accelerate==1.13.0")
 checkpoints = modal.Volume.from_name("muse-checkpoints", create_if_missing=True)
 results = modal.Volume.from_name("muse-results", create_if_missing=True)
 kernels = modal.Volume.from_name(CACHE_VOLUME, create_if_missing=True)
@@ -240,7 +244,12 @@ def _summarize_rows(workload, rows) -> dict:
 
 
 @app.function(
-    gpu="H100", volumes=VOLUMES, cpu=16, memory=96 * 1024, timeout=90 * 60
+    gpu="H100",
+    image=reference_image,
+    volumes=VOLUMES,
+    cpu=16,
+    memory=96 * 1024,
+    timeout=90 * 60,
 )
 def reference(label: str) -> str:
     """Teacher-force a stored trace against the pinned HF BF16 checkpoint."""
@@ -249,6 +258,8 @@ def reference(label: str) -> str:
 
     sys.path.insert(0, "/opt/grader")
     import grader
+
+    import accelerate
 
     output = f"/out/calibration/{label}.json"
     Path(output).parent.mkdir(parents=True, exist_ok=True)
@@ -271,7 +282,50 @@ def reference(label: str) -> str:
     results.commit()
     if code:
         return json.dumps({"exit_code": code, "label": label})
-    return Path(output).read_text()
+    report = json.loads(Path(output).read_text())
+    report["accelerate"] = accelerate.__version__
+    return json.dumps(report, indent=2)
+
+
+@app.function(volumes={"/out": results}, cpu=2.0, timeout=600)
+def compare(left: str, right: str) -> str:
+    """Compare two traces token by token, for cached-versus-fresh parity."""
+
+    def rows(label: str) -> dict:
+        trace = json.loads(Path(f"/out/traces/{label}.json").read_text())
+        return {row["id"]: row for row in trace["requests"]}
+
+    first, second = rows(left), rows(right)
+    shared = sorted(set(first) & set(second))
+    differing = [
+        key
+        for key in shared
+        if first[key].get("token_ids") != second[key].get("token_ids")
+        or first[key].get("finish_reason") != second[key].get("finish_reason")
+    ]
+    errors = [
+        key for key in shared if "error" in first[key] or "error" in second[key]
+    ]
+    return json.dumps(
+        {
+            "left": left,
+            "right": right,
+            "compared": len(shared),
+            "only_in_left": sorted(set(first) - set(second)),
+            "only_in_right": sorted(set(second) - set(first)),
+            "errors": errors,
+            "token_mismatched_requests": differing,
+            "identical": not differing and not errors,
+            "examples": {
+                key: {
+                    "left": first[key].get("token_ids"),
+                    "right": second[key].get("token_ids"),
+                }
+                for key in differing[:3]
+            },
+        },
+        indent=2,
+    )
 
 
 @app.local_entrypoint()

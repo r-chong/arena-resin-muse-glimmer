@@ -22,9 +22,13 @@ from resin.models.gemma4.plan import (
     gemma4_assistant_context as drafter_context,
 )
 
-# Muse's own window and the chunk size the runner schedules with.
+# Muse's own window, and the scheduler's prefill units.
 SLIDING_WINDOW = 2048
-PREFILL_CHUNK_SIZE = 4096
+# A 1024-token per-request chunk reaches 94% of the engine's peak prefill rate
+# while keeping a long prompt from holding the prefill phase for ~360 ms at a
+# time; the wider batch budget keeps the projections in their efficient regime.
+PREFILL_CHUNK_SIZE = 1024
+DEFAULT_MAX_BATCH_TOKENS = 2048
 
 
 def trim_window(
@@ -70,6 +74,7 @@ def window_retention_tokens(prefill_chunk_size: int, sliding_window: int) -> int
 
 
 __all__ = [
+    "DEFAULT_MAX_BATCH_TOKENS",
     "PAGE_SIZE",
     "PREFILL_CHUNK_SIZE",
     "SLIDING_WINDOW",

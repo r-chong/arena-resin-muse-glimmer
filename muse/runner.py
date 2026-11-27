@@ -20,6 +20,7 @@ from muse.checkpoint import load_model, model_memory_bytes
 from muse.config import SLIDING_ATTENTION, MuseConfig
 from muse.kernels import attention_prologue, rope_tables, sigmoid_gate
 from muse.plan import (
+    DEFAULT_MAX_BATCH_TOKENS,
     PAGE_SIZE,
     PREFILL_CHUNK_SIZE,
     PagedAttentionPlan,
@@ -171,7 +172,7 @@ class MuseGlimmerCudaRunner(CudaRunner):
         device: str | torch.device,
         revision: str | None = None,
         prefill_chunk_size: int = PREFILL_CHUNK_SIZE,
-        max_batch_tokens: int | None = None,
+        max_batch_tokens: int | None = DEFAULT_MAX_BATCH_TOKENS,
         max_num_seqs: int = DEFAULT_MAX_NUM_SEQS,
         context_length: int = DEFAULT_CONTEXT_LENGTH,
         cache_parent_capacity: int | None = None,
@@ -190,7 +191,11 @@ class MuseGlimmerCudaRunner(CudaRunner):
                 raise ValueError(f"{name} must be a positive integer")
         if prefill_chunk_size % PAGE_SIZE:
             raise ValueError(f"prefill_chunk_size must be a multiple of {PAGE_SIZE}")
-        batch_tokens = prefill_chunk_size if max_batch_tokens is None else max_batch_tokens
+        batch_tokens = (
+            prefill_chunk_size
+            if max_batch_tokens is None
+            else max(max_batch_tokens, prefill_chunk_size)
+        )
         if (
             isinstance(batch_tokens, bool)
             or not isinstance(batch_tokens, int)

@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from muse.config import CHECKPOINT_REVISION, DRAFTER_REVISION
-from muse.plan import PREFILL_CHUNK_SIZE
+from muse.plan import DEFAULT_MAX_BATCH_TOKENS, PREFILL_CHUNK_SIZE
 from muse.runner import DEFAULT_CONTEXT_LENGTH, DEFAULT_MAX_NUM_SEQS
 from muse.server import MODEL_ALIAS, CompletionServer, load_tokenizer, serve
 
@@ -43,8 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-batch-tokens",
         type=int,
-        default=None,
-        help="tokens per prefill batch; defaults to the per-request chunk",
+        default=DEFAULT_MAX_BATCH_TOKENS,
+        help="tokens per prefill batch, across requests",
     )
     parser.add_argument("--static-memory-fraction", type=float, default=0.93)
     parser.add_argument("--cache-parent-capacity", type=int, default=None)

@@ -256,6 +256,37 @@ def sigmoid_gate(
 
 
 @triton.jit
+def _swiglu_kernel(
+    PACKED, OUT, packed_row_stride, out_row_stride, width, BLOCK: tl.constexpr
+):
+    row = tl.program_id(0)
+    block = tl.program_id(1)
+    cols = block * BLOCK + tl.arange(0, BLOCK)
+    mask = cols < width
+    base = PACKED + row * packed_row_stride
+    gate = tl.load(base + cols, mask=mask, other=0.0).to(tl.float32)
+    up = tl.load(base + width + cols, mask=mask, other=0.0).to(tl.float32)
+    activated = (gate * tl.sigmoid(gate)).to(tl.bfloat16).to(tl.float32)
+    tl.store(
+        OUT + row * out_row_stride + cols, (activated * up).to(tl.bfloat16), mask=mask
+    )
+
+
+def swiglu(packed: Tensor, out: Tensor) -> Tensor:
+    """Compute `silu(gate) * up` from one packed projection, in one pass."""
+
+    rows = packed.shape[0]
+    width = out.shape[1]
+    if not rows:
+        return out
+    block = 1024
+    _swiglu_kernel[(rows, triton.cdiv(width, block))](
+        packed, out, packed.stride(0), out.stride(0), width, BLOCK=block, num_warps=4
+    )
+    return out
+
+
+@triton.jit
 def _softcap_kernel(LOGITS, width, multiplier, cap, BLOCK: tl.constexpr):
     row = tl.program_id(0)
     block = tl.program_id(1)
@@ -305,4 +336,5 @@ __all__ = [
     "rope_tables",
     "sigmoid_gate",
     "softcap_",
+    "swiglu",
 ]

@@ -1,0 +1,19 @@
+SUBMISSION.md
+  s_9f5f1517d69bad::t_12eade08653770 250-282
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "283c782f6da59629e171256fe3cba57771d78e4d",
+  "prompts": {},
+  "sessions": {
+    "s_9f5f1517d69bad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_9f5f1517d69bad",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

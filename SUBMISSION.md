@@ -12,7 +12,7 @@ the Muse Glimmer model runner and the grader-shaped serving layer.
 | `upstream/` | `ekzhang/resin` at `157eb81dbfe39b7b31948c0a2dcc65dcaa65d1a0`, unmodified (archive SHA-256 matches `[arms.resin].upstream_archive_sha256`) |
 | `muse/` | Model runner, kernels, paged plan, DFlash drafter and its context cache, streaming server, launcher |
 | `deploy/` | Modal image, checkpoint download, probe, smoke, speculation check and serving apps |
-| `scripts/` | Environment build, grader replay, benchmark client, calibration subset builder |
+| `scripts/` | Environment build, Resin build-manifest trim, calibration subset builder, BF16 gate verdict |
 | `results/` | Measurements and evidence |
 
 ## Build the serving environment
@@ -33,7 +33,10 @@ description of the image.
 
 Both scored configurations run the same build and the same checkpoint; only the
 flags differ. `$CHECKPOINT` must be a local directory named for the checkpoint
-revision.
+revision. Both commands below are verified end to end on an H100 —
+started as a subprocess, driven through the grader's own streaming client, and
+checked against the development fixture's reference tokens. See
+[Correctness](#correctness).
 
 ### Speculation off (headline engine-only configuration)
 

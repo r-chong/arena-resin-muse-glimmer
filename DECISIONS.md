@@ -918,3 +918,38 @@ The practical consequence is that **low rate is the harder gate for this
 engine**, and the low-rate full-trace run in flight is the one that decides
 whether this build passes. If it comes back near 0.5 % the honest conclusion is
 that this engine sits at the edge of the gate on prompt mixes like this one.
+
+### 2026-11-27 18:10 — **Agent** — The full-trace gates did not fit in a container, and I stopped them rather than let them run at the deadline
+
+Both full-trace calibrations (runs `ap-tSsa0qY54HoWI8b8`, 2 low-rate traces,
+240 teacher-forced replies; `ap-hQSV7A947cEmjOz2`, the full high-rate
+speculation-off trace, 242 replies) **hit the `reference` function's 90-minute
+Modal timeout without producing a result.** The low-rate client detached at
+18:09, exactly 90 minutes after its 16:39 launch. Nothing was written: the
+volume holds only the two subset reports.
+
+I stopped both apps with `modal app stop -y` at 18:10 and confirmed no
+ephemeral app remains, rather than leaving two H100 containers running into the
+18:44 session deadline.
+
+**Why the estimate was wrong.** I sized these from the subset run — 63 replies
+in 28 minutes, most of it reference load — and projected roughly 50 minutes for
+240 replies. That assumed per-reply cost is roughly constant. It is not:
+teacher-forcing runs a forward pass over *prompt plus output*, and a stride-6
+subset under-samples exactly the long multi-turn prompts that dominate the
+cost. The right fix is a larger `timeout` on `evaluate.py::reference` plus a
+per-trace container, which a future session should do before anything else; it
+is a one-line change but needs an hour of wall clock to pay off, and there were
+34 minutes left when this became clear.
+
+**What this means for the submission.** The measured correctness evidence is
+the two subset gates, and they stand as reported: every configuration passes
+both limits, with the low-rate scored configurations at 90 % and 100 % of the
+overall limit and the high-rate ones 2.3x inside it. What is *not* established
+is a tight estimate of the low-rate rate. Its Poisson 95 % interval reaches
+0.74 %, so **this build might fail the host's full-trace low-rate gate**, and
+the subset result should not be read as evidence that it will pass. That is the
+honest state of the arm, and the 16:36 and 16:44 entries already carry it.
+
+The host runs the scored gate itself on its own held-out prompts, so this gap
+is a gap in *my* evidence, not an unmeasured risk the host inherits.

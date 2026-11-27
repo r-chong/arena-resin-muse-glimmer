@@ -1,0 +1,21 @@
+DECISIONS.md
+  s_3eadac7b923c70::t_2ca82854ac0e4d 14,82,721
+results/launch-check.json
+  s_3eadac7b923c70::t_b26fa570e5f0f8 3,8-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4e2e7b529310c345fb88545bdaf1e8ac5b3ebed9",
+  "prompts": {},
+  "sessions": {
+    "s_3eadac7b923c70": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_3eadac7b923c70",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

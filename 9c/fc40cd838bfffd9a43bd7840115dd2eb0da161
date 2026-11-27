@@ -1,0 +1,23 @@
+DECISIONS.md
+  s_a4021e7738709e::t_022f183d1a4bf0 628-671
+SUBMISSION.md
+  s_a4021e7738709e::t_d7ad8499b43cac 82-123,185-186
+deploy/launch_check.py
+  s_a4021e7738709e::t_4777a6a895409e 1-230
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9cfc40cd838bfffd9a43bd7840115dd2eb0da161",
+  "prompts": {},
+  "sessions": {
+    "s_a4021e7738709e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_a4021e7738709e",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

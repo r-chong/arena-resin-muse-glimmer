@@ -1,0 +1,19 @@
+DECISIONS.md
+  s_2de2352d2b6cb9::t_fbbea2b2eded66 637-657
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "621d853a6db8def1739a37034da8776669a28a00",
+  "prompts": {},
+  "sessions": {
+    "s_2de2352d2b6cb9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_2de2352d2b6cb9",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

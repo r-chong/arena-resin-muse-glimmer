@@ -55,9 +55,17 @@ comparison.
 | 24 | 09:10 | `evaluate.py::bench --draft-tokens 15` | H100 | ~2 | ~0.14 | `bench-high-rate-spec.json` |
 | 25 | 09:12 | `drafter_probe.py::tensors` (tests) | CPU x4 | ~1 | <0.01 | 21 tests pass in the serving image |
 | 26 | 09:13 | `speculate_check.py::check` | H100 | ~2 | ~0.14 | Re-verified after the greedy gate, 2.53x |
-| 27 | 09:16 | `evaluate.py::calibrate` (subset) | H100 | in progress | - | BF16 gate on three low-rate modes |
+| 27 | 09:16 | `evaluate.py::calibrate` (subset) | H100 | ~46 | ~3.0 | Completed, then lost to the volume-rename bug; see the 16:05 entry |
+| 28 | 16:03 | `evaluate.py::calibrate` low-rate subset | H100 | see below | see below | BF16 gate, three low-rate modes (`ap-Y77DKlJRioJCBXGS6TiYPb`) |
+| 29 | 16:04 | `evaluate.py::compare`, `::spec_parity` x2 | CPU x2 | ~3 | <0.02 | `parity-low-rate.json`, `parity-high-rate.json` |
+| 30 | 16:08 | `evaluate.py::bench` chunk 512 / batch 1024 | H100 | ~3 | ~0.20 | `bench-high-rate-chunk512.json` (`ap-EZqrkfAOm1VVNO8PrczY44`) |
+| 31 | 16:14 | `launch_check.py` (harness bug) | H100 | ~3 | ~0.20 | `/metrics` parsed as JSON; server was fine (`ap-MkqSezVMsYsEFi9xODV5GI`) |
+| 32 | 16:16 | `launch_check.py` | H100 | ~6 | ~0.40 | `launch-check.json`; two configurations, two model loads |
+| 33 | 16:16 | `evaluate.py::bench` reuse on, high rate | H100 | ~3 | ~0.20 | `prefix-reuse-high-rate.json` (`ap-WskaO6vF8e2PFViN`) |
+| 34 | 16:21 | `evaluate.py::spec_parity` x2 | CPU x2 | ~2 | <0.02 | Reuse token parity, both replicates |
+| 35 | 16:22 | `evaluate.py::calibrate` high-rate subset | H100 | see below | see below | BF16 gate, three high-rate modes (`ap-jBP3Rkl4afkTstfy`) |
 
-Approximate spend through run #27: **under 6 USD** of the 90 USD arm budget,
+Approximate spend through run #35, excluding the two gates in flight: **under 8 USD** of the 90 USD arm budget,
 and the full teacher-forced calibration is most of it. Money was never the
 binding constraint for this arm; session wall-clock was.
 

@@ -35,3 +35,18 @@ Times are UTC on 2026-11-27. The session clock runs 06:11–12:11.
 | 09:07 | Re-verified: **2.35x** over target-only on 192 fixture tokens, 6.19 tokens committed per block, fixture tokens still exact. |
 | 09:10 | Speculation-on low-rate replay through the real server: normalized latency 0.2611 against 0.5267 with speculation off — **2.02x** on the scored aggregate, zero errors, identical output-token count. |
 | 09:12 | Launched the speculation-on high-rate replay. |
+
+## Session 3 — 2026-11-27, 16:01 onward
+
+Session deadline 2026-11-27 18:44 UTC (`ARENA_DEADLINE_UTC`).
+
+| Time | Activity |
+| --- | --- |
+| 16:01 | Read `DECISIONS.md` and `ENGINEERING_LOG.md`, then checked live Modal state: no app running, nothing burning budget. |
+| 16:02 | Found the correctness gate still unmeasured — `calibration/` on the results volume was empty — and the fix for the volume-rename bug that discarded it uncommitted. Committed it and relaunched the low-rate gate first, as the long pole. |
+| 16:04 | Read the pinned grader before trusting the earlier reading of it. `grader.grade` voids the speculation-on score unless the reply matches the engine's own speculation-off reply exactly, which contradicts `protocol.md`. Measured it: 35/120 and 39/242 requests differ, at 0.21–0.40 % per token — inside the band the protocol reports for trusted engines. Recorded as a conflict between two frozen owner artifacts, not resolved. |
+| 16:08 | Optimization round three: a finer prefill chunk at high-rate speculation off. Rejected — TPOT got worse, because this schedule is prefill-volume-limited, not interleaving-limited. The committed default is now bracketed on both sides. |
+| 16:14 | Audited the submission against the run accounting and found that **no run had ever executed `python -m muse.launch`**, the command the host is handed. Wrote `deploy/launch_check.py`. |
+| 16:18 | Both scored launch commands verified end to end: healthy in 44.1 s and 36.0 s, all four endpoints answering, and the development fixture's tokens, text, finish reason and usage reproduced through the grader's own streaming client. |
+| 16:22 | Found an unreported high-rate prefix-reuse replay on the results volume and re-ran it for an attributable run ID. Reuse is worth 1.26–1.33x at high rate against 1.04x at low rate — the protocol requires this diagnostic on both schedules and only the low-rate half had been written up. |
+| 16:23 | Built and uploaded a high-rate calibration subset and launched the second BF16 gate alongside the first. |

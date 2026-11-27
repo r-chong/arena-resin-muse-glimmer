@@ -708,3 +708,46 @@ Two things worth recording from the output:
   `muse-glimmer-30b`, and the alias `muse-grading` the grader asks for. The
   path entry is cosmetic but it leaks a container filesystem path, so it is
   noted here rather than silently left.
+
+### 2026-11-27 16:22 — **Agent** — Prefix reuse at high rate: the protocol's second reuse schedule, and it is the big one (run `ap-WskaO6vF8e2PFViN`)
+
+`protocol.md` requires the reuse-on/reuse-off diagnostic on **two** schedules:
+"the low-rate schedule (`low`) and on the first high-rate schedule (arrival
+seed 42)". Only the low-rate half was written up. A high-rate reuse replay
+from session 2 turned out to be sitting on the results volume, unreported, on
+the same `workload_sha256` as the scored high-rate runs; I re-ran it to get an
+attributable run ID and kept both as replicates
+(`results/prefix-reuse-high-rate.json`).
+
+| High rate, 4.5 req/s, speculation off | Normalized latency | Share meeting targets | TTFT mean / p90 ms | TPOT mean / p90 ms | Errors |
+| --- | --- | --- | --- | --- | --- |
+| Reuse disabled (headline configuration) | 0.8884 | 0.632 | 175.6 / 512.4 | 45.1 / 65.4 | 0 |
+| Reuse enabled, run `ap-WskaO6vF8e2PFViN` | **0.7055** | **0.984** | 94.7 / 179.7 | 35.3 / 41.8 | 0 |
+| Reuse enabled, earlier replicate | **0.6707** | 0.971 | 89.5 / 169.8 | 33.6 / 39.9 | 0 |
+
+**1.26x and 1.33x**, against 1.04x at low rate — reuse is worth far more under
+load, and it is the only lever measured this session that fixes the weakest
+condition's real problem. The share of requests meeting both HLS targets goes
+from 0.63 to 0.97–0.98.
+
+The reason is the same arithmetic that sank optimization round three: this
+schedule carries roughly 218 k prompt tokens against 21 344 generated ones.
+At high rate the GPU is spending most of its time on prefill, so *removing*
+repeated prefill helps where rescheduling it cannot. Note that reuse improves
+TPOT (45.1 -> 35.3 ms) as well as TTFT (175.6 -> 94.7 ms), which confirms the
+round-three diagnosis from the other direction: decode steps at high rate are
+slowed by prefill competing for the GPU, and the fix is less prefill work, not
+differently shaped prefill work.
+
+Two replicates on different physical GPUs give 0.7055 and 0.6707, so
+run-to-run spread on this aggregate is about 5 %. That is worth recording as
+the noise floor for every single-run comparison in this file — including the
+round-three margin (0.9276 against 0.8884, about 4 %), which is therefore
+within noise and is reported as "no improvement", not as a measured loss.
+
+Reuse stays **off by default**, which is what `protocol.md` prescribes for the
+headline engine-only comparison. Token parity between the modes is not
+required by the protocol — it applies the BF16 gate to both traces — and reuse
+diverges at a similar rate to speculation (51/242 and 46/242 requests, 83–84 %
+identical prefixes, no length or finish-reason differences), for the same
+reason: it moves where a prompt's chunk boundaries fall.

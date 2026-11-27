@@ -42,7 +42,7 @@ meeting both HLS targets from 0.63 to 0.91. Every replay of a given schedule
 returned the same output-token total with speculation on and off (10 688 at low
 rate, 21 344 at high), and none produced an error.
 
-## Two results worth reading before the table above
+## Two results that qualify the table above
 
 **Cross-request prefix reuse is the big lever at high rate**, not speculation's
 equal. `prefix-reuse-high-rate.json`: 0.8884 reuse-off against 0.7055 and

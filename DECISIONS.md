@@ -429,3 +429,20 @@ TTFT is marginally worse with speculation on (mean 188 against 176 ms at high
 rate), as expected: a verified block occupies the GPU longer than a one-token
 decode step, so an arriving prefill waits slightly longer. The trade is heavily
 favourable because TPOT, not TTFT, is what misses targets here.
+
+### 2026-11-27 09:20 — **Agent** — Speculation is gated on greedy sampling
+
+Review of the new path found a latent bug: verification accepted a draft where
+it equalled the target's `argmax`, which is exactly greedy decoding, but the
+server accepts `temperature`, `top_p`, `top_k` and `seed` from the request
+body. A sampled request would therefore have been served greedy output
+silently. `_speculative_forward` now returns `None` — falling the whole batch
+back to target-only decode through the ordinary sampler — unless every row in
+the batch is greedy. The grader sends `temperature=0`, so the scored
+configuration still takes the speculative path; the warmup requests are greedy
+too.
+
+A sampled speculative path is possible (draft-token rejection sampling against
+the target distribution) but it is a different algorithm, and getting it subtly
+wrong would bias the output distribution in a way no token-equality check
+catches. Falling back is the honest behaviour for this submission.

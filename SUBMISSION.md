@@ -79,6 +79,12 @@ and were settled by measurement rather than assumption
 embedding rows. The other readings cost two thirds of the acceptance rate and
 no correctness — all four reproduced the target-only tokens.
 
+Speculation applies to greedy requests only. Accepting a draft where it equals
+the target's maximum-logit token reproduces greedy decoding and nothing else,
+so a request with `temperature > 0` makes the whole batch fall back to
+target-only decode through the ordinary sampler rather than silently serving
+greedy output. The grader sends `temperature=0`.
+
 Speculation-on serves decode eagerly: a verified block runs `draft tokens + 1`
 query rows per sequence through the ragged prefill path, which the decode graph
 catalog does not cover. Speculation-off is unaffected and keeps its graphed

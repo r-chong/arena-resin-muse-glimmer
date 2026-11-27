@@ -993,6 +993,12 @@ class MuseGlimmerCudaRunner(CudaRunner):
             # Scoring a verified block would need per-column logprobs the
             # target-only path already produces correctly.
             return None
+        # Verification accepts a draft where it equals the target's maximum
+        # logit token, which reproduces greedy decoding exactly and nothing
+        # else. A sampled row has to go through the sampler, so the whole
+        # batch falls back rather than silently serving greedy output.
+        if any(params.temperature > 0.0 for params in native.sampling_params):
+            return None
         lookahead = self.speculative_draft_tokens
         try:
             leased = self._build_batch_plan(native, lookahead=lookahead)

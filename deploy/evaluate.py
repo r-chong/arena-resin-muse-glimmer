@@ -69,6 +69,7 @@ def bench(
     draft_tokens: int = 0,
 ) -> str:
     import asyncio
+    import hashlib
     import sys
     import time
 
@@ -162,13 +163,20 @@ def bench(
         replay_started = time.monotonic()
         rows = await grader.replay(loaded, "http://127.0.0.1:8111/v1/completions")
         report["replay_seconds"] = round(time.monotonic() - replay_started, 3)
+        # `grader.trace_rows` requires a speculation-on trace to declare a
+        # drafter digest and a speculation-off trace not to.
+        drafter_digest = (
+            hashlib.sha256(Path(f"{DRAFTER}/model.safetensors").read_bytes()).hexdigest()
+            if draft_tokens
+            else None
+        )
         trace = grader.make_trace(
             loaded,
             f"muse-resin-{label}",
             "0" * 64,
             "0" * 64,
-            "off",
-            None,
+            "on" if draft_tokens else "off",
+            drafter_digest,
             rows,
         )
         Path("/out/traces").mkdir(parents=True, exist_ok=True)

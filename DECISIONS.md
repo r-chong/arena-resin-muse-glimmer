@@ -11,6 +11,8 @@ reversible execution choices. Newest entries go at the bottom.
 | First correct output | 2026-11-27 06:44 | f13cf0a | `results/smoke-development.json` (run #4) |
 | Benchmark-ready server | 2026-11-27 06:51 | 3bc4114 | `results/bench-low-rate-chunk4096.json`, run `ap-9B7beryMwNjOROJeONVaHP`: 120 requests through the shared grader client, zero errors |
 | Speculation-on server | 2026-11-27 09:10 | 94fb9df | `results/bench-low-rate-spec.json`, run `ap-PxWkiCZYc9xXQvM9peaCgS`: 120 requests, zero errors, 2.02x on the scored aggregate |
+| Submitted launch commands verified | 2026-11-27 16:18 | 04fb322 | `results/launch-check.json`, runs `ap-MkqSezVMsYsEFi9xODV5GI` / `ap-CTVqLs17LPD5p5v4PBxXBU`: both scored configurations started from their documented command, healthy in 44.1 s and 36.0 s, fixture tokens, text, finish reason and usage all matching through the grader's own client |
+| Prefix reuse measured on both protocol schedules | 2026-11-27 16:22 | 9f36bf0 | `results/prefix-reuse-high-rate.json`, run `ap-WskaO6vF8e2PFViN`: 1.26x and 1.33x at high rate, two replicates |
 
 First correct output came 33 minutes after the arm was created, and the server
 was benchmark-ready 40 minutes in. Lines written, excluding `upstream/`:
@@ -18,6 +20,23 @@ about 10 700 tracked, of which roughly 4 000 are the engine in `muse/`, 2 300
 the Modal apps, scripts and tests, and the rest records and measurements.
 Run IDs for every measurement are in the run-accounting table below and in the
 `run` block of each file under `results/`.
+
+**Best verified result**, as `protocol.md` asks for it: low rate with
+speculation on, normalized latency 0.2611 against 0.5267 with speculation off
+on the identical schedule — **2.02x** on the scored aggregate — reached
+2026-11-27 09:10 on run `ap-PxWkiCZYc9xXQvM9peaCgS`, 120 requests, zero
+errors. At high rate the same comparison is 0.4444 against 0.8884, **2.00x**,
+run at 09:12. Adding cross-request prefix reuse to the speculation-off
+configuration is worth a further 1.26–1.33x at high rate.
+
+`protocol.md` also asks for "the gap to the matched vLLM and SGLang
+baselines" for each correctness-passing measurement. **This arm cannot
+report that gap**: the baselines are host-run, the scored workload is held
+out on the host, and no baseline trace is readable from this container. Every
+figure above is therefore an arm-internal comparison on a development
+schedule — speculation on against speculation off, or reuse on against reuse
+off, replayed verbatim on the same arrival order — and none of them is an HLS
+score. The host computes the scores.
 
 ## Run accounting
 

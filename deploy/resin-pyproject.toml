@@ -1,0 +1,40 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "resin"
+version = "0.1.0"
+description = "A small Rust substrate for model-specific inference engines"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "crates/resin-recipe/licenses/*.txt"]
+authors = [{ name = "Eric Zhang <ekzhang1@gmail.com>" }]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["blake3>=1.0,<2", "numpy>=1.26,<3", "torch>=2.13.0"]
+
+[project.optional-dependencies]
+cuda = [
+  "flashinfer-python>=0.6.15.post1; sys_platform == 'linux'",
+  "cuda-bindings>=13.3,<14; sys_platform == 'linux'",
+  "nvidia-cutlass-dsl==4.8.1; sys_platform == 'linux'",
+  "nvidia-cutlass-dsl-libs-base==4.8.1; sys_platform == 'linux'",
+  "apache-tvm-ffi==0.1.12; sys_platform == 'linux'",
+  "quack-kernels==0.6.5; sys_platform == 'linux'",
+]
+
+[tool.maturin]
+manifest-path = "crates/resin-py/Cargo.toml"
+module-name = "resin._resin"
+python-source = "."
+python-packages = ["resin"]
+features = ["pyo3/extension-module"]
+include = [
+  { path = "resin/backend/cuda/sampling_topk.cu", format = ["sdist", "wheel"] },
+]
+

@@ -1,0 +1,23 @@
+DECISIONS.md
+  s_988562079b986c::t_2d88aedb7b1630 511-627
+results/parity-high-rate.json
+  s_988562079b986c::t_ed94c82f6f1a95 1-1759
+results/parity-low-rate.json
+  s_988562079b986c::t_12e70916f2e3a5 1-901
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aed779cfc82ed636d1fcf75cb7bd05ffda6a433c",
+  "prompts": {},
+  "sessions": {
+    "s_988562079b986c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_988562079b986c",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

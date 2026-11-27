@@ -508,3 +508,120 @@ steps for every running sequence, and that gap is exactly what TPOT measures;
 the GEMM efficiency gained does not pay for it. The default stands. The lever
 that *did* work on this condition is speculation, which cuts TPOT mean to
 18.9 ms and lifts the share meeting targets to 0.909.
+
+### 2026-11-27 16:30 — **Agent** — The pinned grader's speculation parity check contradicts `protocol.md`
+
+Reading `/shared/bench/muse_grader/grader.py` before re-running the gate found
+a conflict between two frozen owner artifacts. I am not resolving it — both are
+owner decisions — but it determines whether this arm's speculation-on
+configuration can be scored at all, so it is measured and reported here.
+
+`grader.grade` branches on the candidate's mode. For `mode == "on"` it calls
+`parity(workload, candidate, candidate_off)`, which returns every request whose
+`token_ids` or `finish_reason` differ from the engine's **own speculation-off
+trace**, and then:
+
+```python
+if base_diff or arm_diff or not (base_off_ok and arm_off_ok):
+    report["status"] = "speculation_parity_unverified"
+    return report          # score stays None
+```
+
+So a single differing token in a single request voids the speculation-on
+score — not a zero, a `None`. `self_check.py` asserts exactly that behaviour
+(`speculation_mismatch`), so it is deliberate at this revision, not a slip.
+
+`protocol.md` says the opposite, in terms that anticipate this case:
+
+> Speculative outputs pass the same teacher-forced BF16 token gate as
+> engine-only outputs, with the same limits. **Exact token equality with the
+> engine's own speculation-off output is not required**: verifying a draft
+> block in one pass changes BF16 rounding, and the vLLM baseline itself
+> differs from its greedy output on some requests. The host reports those
+> differences as a diagnostic.
+
+#### What this arm actually does (`results/parity-low-rate.json`, `results/parity-high-rate.json`)
+
+Both scored schedules, each replayed verbatim in both modes, reuse off:
+
+| Schedule | Requests | Diverging | Output tokens | Identical prefix | Finish-reason diffs | Errors |
+| --- | --- | --- | --- | --- | --- | --- |
+| Low rate | 120 | 35 | 10 688 both modes | 8 694 (81.3 %) | 0 | 0 |
+| High rate | 242 | 39 | 21 344 both modes | 18 606 (87.2 %) | 0 | 0 |
+
+Two independent estimators of the per-token divergence rate agree:
+
+| Schedule | First-divergence hazard | Implied by per-request survival |
+| --- | --- | --- |
+| Low rate | 35 / 8 694 = **0.403 %** | 0.386 % |
+| High rate | 39 / 18 606 = **0.210 %** | 0.199 % |
+
+That is 0.20–0.40 % per token, which sits **inside** the band `protocol.md`
+reports for trusted engines' divergence from the BF16 reference ("Trusted vLLM
+and SGLang replays measured 0.30 % to 0.42 %", limit 0.5 %). The two modes
+disagree with each other about as often as a trusted engine disagrees with the
+reference, which is what one expects if both are resolving the same near-ties
+differently and nothing else is wrong.
+
+The check is therefore not a near miss but unsatisfiable. At a 0.2–0.4 %
+per-token rate, the chance that exact equality holds across a whole schedule is
+
+| Schedule | P(parity passes) |
+| --- | --- |
+| Low rate, 10 688 tokens | ~1e-18 |
+| High rate, 21 344 tokens | ~3e-19 |
+
+and `grade` additionally requires the **baseline's** own parity (`base_diff`)
+to be empty, for a baseline `protocol.md` states "differs from its greedy
+output on some requests". So at this grader revision the speculation-on
+condition returns `speculation_parity_unverified` for any engine whose
+verification kernel rounds differently from its decode kernel — which is every
+engine that gets a speedup from speculation, this arm and both baselines alike.
+The failure is symmetric across arms, so it does not advantage anyone; it just
+leaves the condition unscored.
+
+#### Why I did not "fix" this on my side
+
+The only way to make verification bit-identical to single-token decode is to
+make both run the same kernel at the same shape. Verification is one ragged
+pass over `(drafts + 1)` rows per sequence; decode is one row per sequence
+through a graphed decode wrapper. Forcing decode onto the ragged path would
+cost speculation-off its CUDA graphs — degrading a separately scored
+configuration — and still would not guarantee bit-equality, because the
+projection GEMMs change shape with the query count and cuBLAS may pick a
+different algorithm and accumulation order. Chasing the parity check would
+trade a real, measured 2.0x for a numerical coincidence.
+
+So this arm keeps the faster, protocol-conformant behaviour and reports the
+divergence as the diagnostic `protocol.md` asks for. Evidence that the
+divergence is rounding and not a commit, rollback or cache-addressing fault:
+
+- The rate matches the protocol's own BF16 band (above), and no reply differs
+  in length or finish reason — a commit or rollback fault would truncate or
+  extend replies, and 81–87 % of tokens would not form an identical prefix.
+- The 09:07 entry's divergence index was unchanged (110) across two drafter
+  conditionings with 13.7 % and 34.6 % acceptance. Different acceptance means
+  different block boundaries, so a fault in acceptance, commit or rollback
+  would have moved it; a near-tie in the sequence's own logits would not.
+- Divergence is **less** frequent at high rate (0.21 %) than at low rate
+  (0.40 %), despite more sequences sharing each verified block. A batching or
+  addressing fault would get worse with batch occupancy, not better.
+
+`deploy/evaluate.py::parity` reproduces `grader.parity` verbatim and is the
+command behind both rows, so the host can re-derive these numbers.
+
+### 2026-11-27 16:32 — **Agent** — Two stored spec traces carry a stale mode label
+
+`/out/traces/low-rate-spec.json` and `high-rate-spec.json` record
+`mode: "off"` and `drafter_sha256: null` even though both runs genuinely used
+the drafter (`results/bench-*-spec.json` report 18.2 % and 23.9 % acceptance
+over 3 234 and 5 011 verified blocks). The mode argument to
+`grader.make_trace` was hardcoded `"off"` until commit `899c2b0` at 09:19,
+which is after those two replays at 09:10 and 09:12. `HEAD` is correct.
+
+The token IDs in those traces are what the server emitted, so every
+measurement taken from them — the four scored conditions, both parity rows and
+the calibration below — is unaffected; only the two metadata fields are wrong.
+I did not rewrite them, because editing stored measurement evidence after the
+fact is worse than labelling it. The host's own replay sets these fields from
+`grader drive --mode/--drafter-sha256`, so submitted traces are unaffected.

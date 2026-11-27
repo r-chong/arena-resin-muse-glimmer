@@ -1,0 +1,21 @@
+SUBMISSION.md
+  s_55e430372cd8f2::t_2fa18894660eba 96-100
+results/README.md
+  s_55e430372cd8f2::t_e81585ee30c1ff 58-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b5c067bfd4398eab1d9f47e9831ff3e62420d242",
+  "prompts": {},
+  "sessions": {
+    "s_55e430372cd8f2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_55e430372cd8f2",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

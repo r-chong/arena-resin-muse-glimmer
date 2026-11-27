@@ -396,16 +396,19 @@ class MuseGlimmerCudaRunner(CudaRunner):
         self._context: DFlashContext | None = None
         self._block_drafter: BlockDrafter | None = None
         if self._drafter is not None and self.drafter_config is not None:
-            exported = tuple(
-                index - 1 for index in self.drafter_config.target_layer_ids
-            )
+            exported = tuple(self.drafter_config.target_layer_ids)
             if any(
                 index < 0 or index >= self.config.num_hidden_layers
                 for index in exported
             ):
                 raise ValueError("drafter target_layer_ids fall outside the target")
-            # `target_layer_ids` index the reference's hidden-state tuple,
-            # whose entry k is the output of layer k - 1.
+            # `target_layer_ids` are 0-based target layer indices, and the
+            # drafter reads the *unnormalized* embedding rows. Both readings
+            # were ambiguous from the checkpoint alone and were settled by
+            # measuring acceptance over all four combinations on one loaded
+            # model; see `results/speculation-conditioning.json`. The losing
+            # readings cost two thirds of the acceptance rate and no
+            # correctness: every variant reproduced the target-only tokens.
             self._export_layers = exported
             self._context = DFlashContext(
                 self._drafter,
@@ -420,7 +423,7 @@ class MuseGlimmerCudaRunner(CudaRunner):
                 self._context,
                 cos=self._cos,
                 sin=self._sin,
-                embed=self._model.embed_tokens,
+                embed=self._model.language_model.embed_tokens.raw,
                 logits=self._model.logits,
             )
 

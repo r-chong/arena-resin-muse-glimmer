@@ -44,6 +44,9 @@ kernels = modal.Volume.from_name(CACHE_VOLUME, create_if_missing=True)
 app = modal.App("muse-evaluate", image=image)
 
 CHECKPOINT = "/ckpt/Muse-Glimmer-30B/cec94fcfd6512f2cfe708138c32533b346ea4f69"
+DRAFTER = (
+    "/ckpt/Muse-Glimmer-30B-assistant/c676cce91658f9568aaf264a416211e2782735b7"
+)
 REFERENCE_REVISION = "c4c4605f961877852b89b97478536bb3a26b6fd1"
 VOLUMES = {"/ckpt": checkpoints, "/out": results, CACHE_MOUNT: kernels}
 
@@ -63,6 +66,7 @@ def bench(
     max_tokens_scale: float = 1.0,
     workload_label: str | None = None,
     publish_kernels: bool = True,
+    draft_tokens: int = 0,
 ) -> str:
     import asyncio
     import sys
@@ -90,6 +94,8 @@ def bench(
             device="cuda:0",
             prefill_chunk_size=prefill_chunk_size,
             max_num_seqs=max_num_seqs,
+            speculative_draft_tokens=draft_tokens,
+            drafter=DRAFTER if draft_tokens else None,
         )
         report["load_seconds"] = round(time.monotonic() - started, 2)
         report["model_gib"] = round(runner.model_memory_bytes / 2**30, 2)
@@ -171,6 +177,10 @@ def bench(
         report["trace_path"] = trace_path
         report["summary"] = _summarize_rows(loaded, rows)
         report["engine_metrics"] = str(service.engine.metrics_snapshot())[:1200]
+        report["mode"] = "on" if draft_tokens else "off"
+        report["speculation"] = (
+            dict(runner.speculative_stats) if draft_tokens else None
+        )
         report["prefix_cache_stats"] = service.engine.prefix_cache_stats
         if publish_kernels:
             # Prefill wrappers compile during warmup, after graph capture.
@@ -266,8 +276,13 @@ def _summarize_rows(workload, rows) -> dict:
     memory=96 * 1024,
     timeout=90 * 60,
 )
-def reference(label: str) -> str:
-    """Teacher-force a stored trace against the pinned HF BF16 checkpoint."""
+def reference(label: str, traces: str = "", workload: str = "") -> str:
+    """Teacher-force stored traces against the pinned HF BF16 checkpoint.
+
+    Loading the 30B reference dominates this job, so `traces` takes a
+    comma-separated list of labels that share one workload and calibrates them
+    all in a single container.
+    """
 
     import sys
 
@@ -276,16 +291,17 @@ def reference(label: str) -> str:
 
     import accelerate
 
+    labels = [name for name in traces.split(",") if name] or [label]
     output = f"/out/calibration/{label}.json"
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     Path(output).unlink(missing_ok=True)
+    arguments = ["calibrate", "--trace"]
+    arguments += [f"/out/traces/{name}.json" for name in labels]
     code = grader.main(
-        [
-            "calibrate",
-            "--trace",
-            f"/out/traces/{label}.json",
+        arguments
+        + [
             "--workload",
-            f"/out/workloads/{label}.json",
+            f"/out/workloads/{workload or label}.json",
             "--checkpoint",
             CHECKPOINT,
             "--reference-revision",
@@ -354,6 +370,7 @@ def main(
     max_num_seqs: int = 64,
     workload_label: str = "",
     check_reference: bool = True,
+    draft_tokens: int = 0,
 ):
     print(
         bench.remote(
@@ -365,7 +382,15 @@ def main(
             prefill_chunk_size=prefill_chunk_size,
             max_num_seqs=max_num_seqs,
             workload_label=workload_label or None,
+            draft_tokens=draft_tokens,
         )
     )
     if check_reference:
         print(reference.remote(label))
+
+
+@app.local_entrypoint()
+def calibrate(label: str, traces: str = "", workload: str = ""):
+    """Calibrate one or more same-workload traces in a single container."""
+
+    print(reference.remote(label, traces=traces, workload=workload))

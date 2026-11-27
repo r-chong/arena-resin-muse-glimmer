@@ -56,8 +56,38 @@ python -m muse.launch \
 ```
 
 `$DRAFTER` is `meta-models/Muse-Glimmer-30B-assistant` at
-`c676cce91658f9568aaf264a416211e2782735b7`. See
-"Speculative decoding" in `DECISIONS.md` for this configuration's status.
+`c676cce91658f9568aaf264a416211e2782735b7`, a local directory named for that
+revision.
+
+The drafter denoises a 16-slot block in one pass — slot 0 holds the last
+accepted token and the other 15 start as the mask token — conditioned on a
+projection of the target's hidden states at layers 1, 13, 25, 37 and 49. The
+runner then verifies the whole block in one ragged target pass over
+`[anchor; drafts]` and commits the longest prefix whose draft equals the
+target's own greedy token, plus one bonus token. Emitted tokens are therefore
+target-greedy by construction: draft quality moves the speed, not the output.
+
+Measured on one H100 with the development fixture, 192 generated tokens,
+greedy: **2.35x** over target-only decode in the same process (74.8 against
+31.8 output tokens/s), 34.6 % of drafts accepted and 6.19 tokens committed per
+block. `results/speculation-parity.json` carries the run.
+
+Two details of the drafter's contract are ambiguous from the checkpoint alone
+and were settled by measurement rather than assumption
+(`results/speculation-conditioning.json`): `target_layer_ids` are 0-based
+*target layer indices*, and `noise_embeds` are the target's *unnormalized*
+embedding rows. The other readings cost two thirds of the acceptance rate and
+no correctness — all four reproduced the target-only tokens.
+
+Speculation-on serves decode eagerly: a verified block runs `draft tokens + 1`
+query rows per sequence through the ragged prefill path, which the decode graph
+catalog does not cover. Speculation-off is unaffected and keeps its graphed
+decode.
+
+`--drafter-context-tokens` (default 1024) bounds the per-sequence ring of
+cached target hidden states, at 20 KiB per token per sequence out of the KV
+pool. The drafter slides over 2048 keys, so a larger ring can raise acceptance
+on long prompts at the cost of cache; a smaller one can only lower acceptance.
 
 ### Cross-request prefix reuse
 

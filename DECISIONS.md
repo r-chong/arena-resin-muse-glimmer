@@ -82,9 +82,15 @@ comparison.
 | 32 | 16:16 | `launch_check.py` | H100 | ~6 | ~0.40 | `launch-check.json`, run `ap-p4euzqdTiHp1jLbXeMmDHY`; two configurations, two model loads |
 | 33 | 16:16 | `evaluate.py::bench` reuse on, high rate | H100 | ~3 | ~0.20 | `prefix-reuse-high-rate.json` (`ap-WskaO6vF8e2PFViN`) |
 | 34 | 16:21 | `evaluate.py::spec_parity` x2 | CPU x2 | ~2 | <0.02 | Reuse token parity, both replicates |
-| 35 | 16:22 | `evaluate.py::calibrate` high-rate subset | H100 | see below | see below | BF16 gate, three high-rate modes (`ap-jBP3Rkl4afkTstfy`) |
+| 35 | 16:22 | `evaluate.py::calibrate` high-rate subset | H100 | in flight | ~3 | BF16 gate, three high-rate modes (`ap-jBP3Rkl4afkTstfy7APwgU`) |
+| 36 | 16:03 | `evaluate.py::calibrate` low-rate subset | H100 | ~28 | ~1.9 | **First measured correctness gate.** `calibration-low-rate-subset.json` (`ap-Y77DKlJRioJCBXGS6TiYPb`) |
+| 37 | 16:39 | `evaluate.py::calibrate` low rate, full traces | H100 | in flight | ~3-4 | Both scored low-rate traces, 120 requests each (`ap-tSsa0qY54HoWI8b8`) |
+| 38 | 16:41 | `evaluate.py::calibrate` high rate, full, spec off | H100 | in flight | ~3-4 | The headline condition's gate, 242 requests (`ap-hQSV7A947cEmjOz2`) |
 
-Approximate spend through run #35, excluding the two gates in flight: **under 8 USD** of the 90 USD arm budget,
+Approximate spend through run #38: **about 15 USD** of the 90 USD arm budget,
+of which roughly 11 USD is teacher-forced calibration — the gate costs far
+more than every replay and tuning run combined, because it loads and runs a
+second 30B model. Money was never the binding constraint,
 and the full teacher-forced calibration is most of it. Money was never the
 binding constraint for this arm; session wall-clock was.
 

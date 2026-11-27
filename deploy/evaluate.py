@@ -417,3 +417,94 @@ def calibrate(label: str, traces: str = "", workload: str = ""):
     """Calibrate one or more same-workload traces in a single container."""
 
     print(reference.remote(label, traces=traces, workload=workload))
+
+
+@app.function(volumes={"/out": results}, cpu=2.0, timeout=600)
+def parity(off: str, on: str) -> str:
+    """Reproduce the grader's speculation parity check, with token detail.
+
+    `grader.parity` voids the speculation-on score unless every request's
+    token IDs and finish reason match the engine's own speculation-off trace
+    exactly. This reports that verdict and, where it fails, how far into each
+    reply the first divergence sits, which separates a systematic commit fault
+    from the BF16 near-ties `protocol.md` describes.
+    """
+
+    def rows(label: str) -> dict:
+        trace = json.loads(Path(f"/out/traces/{label}.json").read_text())
+        return {row["id"]: row for row in trace["requests"]}, trace
+
+    left, off_trace = rows(off)
+    right, on_trace = rows(on)
+    shared = sorted(set(left) & set(right))
+
+    detail: list[dict] = []
+    for key in shared:
+        a, b = left[key], right[key]
+        if "error" in a or "error" in b:
+            detail.append({"id": key, "error": a.get("error") or b.get("error")})
+            continue
+        first, second = a.get("token_ids") or [], b.get("token_ids") or []
+        common = min(len(first), len(second))
+        index = next(
+            (i for i in range(common) if first[i] != second[i]),
+            common if len(first) != len(second) else None,
+        )
+        row = {
+            "id": key,
+            "off_tokens": len(first),
+            "on_tokens": len(second),
+            "finish_reason_match": a.get("finish_reason") == b.get("finish_reason"),
+            "first_divergence": index,
+        }
+        if index is not None:
+            # A reply that diverges at index i shares a prefix of length i.
+            row["shared_prefix_fraction"] = round(index / max(len(first), 1), 4)
+        detail.append(row)
+
+    diverged = [row for row in detail if row.get("first_divergence") is not None]
+    errors = [row["id"] for row in detail if "error" in row]
+    off_tokens = sum(row.get("off_tokens", 0) for row in detail)
+    shared_prefix = sum(
+        row["first_divergence"] if row.get("first_divergence") is not None
+        else row.get("off_tokens", 0)
+        for row in detail
+        if "error" not in row
+    )
+    report = {
+        "off": off,
+        "on": on,
+        "off_mode": off_trace.get("mode"),
+        "on_mode": on_trace.get("mode"),
+        "compared": len(shared),
+        "only_in_off": sorted(set(left) - set(right)),
+        "only_in_on": sorted(set(right) - set(left)),
+        "errors": errors,
+        # This list is exactly what `grader.parity` returns.
+        "grader_parity_mismatches": [row["id"] for row in diverged] + errors,
+        "parity_passes": not diverged and not errors,
+        "diverging_requests": len(diverged),
+        "off_output_tokens": off_tokens,
+        "on_output_tokens": sum(row.get("on_tokens", 0) for row in detail),
+        "identical_prefix_tokens": shared_prefix,
+        "identical_prefix_fraction": round(shared_prefix / off_tokens, 6)
+        if off_tokens
+        else None,
+        "finish_reason_mismatches": [
+            row["id"] for row in detail if row.get("finish_reason_match") is False
+        ],
+        "requests": detail,
+    }
+    Path("/out/reports").mkdir(parents=True, exist_ok=True)
+    Path(f"/out/reports/parity-{off}-vs-{on}.json").write_text(
+        json.dumps(report, indent=2) + "\n"
+    )
+    results.commit()
+    return json.dumps({k: v for k, v in report.items() if k != "requests"}, indent=2)
+
+
+@app.local_entrypoint()
+def spec_parity(off: str, on: str):
+    """Print the grader's speculation parity verdict for a trace pair."""
+
+    print(parity.remote(off, on))

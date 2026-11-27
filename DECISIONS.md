@@ -90,9 +90,8 @@ comparison.
 Approximate spend through run #38: **about 15 USD** of the 90 USD arm budget,
 of which roughly 11 USD is teacher-forced calibration — the gate costs far
 more than every replay and tuning run combined, because it loads and runs a
-second 30B model. Money was never the binding constraint,
-and the full teacher-forced calibration is most of it. Money was never the
-binding constraint for this arm; session wall-clock was.
+second 30B model. Money was never the binding constraint for this arm;
+session wall-clock was.
 
 ## Log
 

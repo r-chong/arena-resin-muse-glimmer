@@ -1,0 +1,19 @@
+deploy/evaluate.py
+  s_dc0722a68d1784::t_eb1fd94ae75274 420-510
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4949a5d953ea44c5abed83c724a12ed1d3699538",
+  "prompts": {},
+  "sessions": {
+    "s_dc0722a68d1784": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_dc0722a68d1784",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

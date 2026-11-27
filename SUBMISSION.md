@@ -270,8 +270,18 @@ only way to measure every mode within the session, because teacher-forcing a
 Low rate is the harder gate here, and the difference is prompt mix rather than
 request rate: the two subsets sample different schedules, and the independent
 speculation parity measurement halves between the same two schedules by the
-same factor. Full-trace calibrations of the scored traces are the authoritative
-number; see `DECISIONS.md` for whichever of them completed.
+same factor.
+
+**No full-trace calibration completed.** Both were launched (120-request
+low-rate traces and the 242-request high-rate speculation-off trace) and both
+hit the `reference` function's 90-minute Modal timeout without writing a
+result; they were stopped at 18:10 rather than left running into the session
+deadline. Teacher-forcing cost scales with prompt length, so a stride-6 subset
+under-samples the long multi-turn prompts that dominate it and my sizing
+estimate was too optimistic. A future session should raise that timeout and
+calibrate one trace per container before doing anything else. Until then the
+subsets above are the whole of the measured evidence, and the low-rate interval
+means **this build may or may not clear the host's full-trace low-rate gate.**
 
 For comparison, `protocol.md` records trusted vLLM and SGLang replays at
 0.30–0.42 % against the same reference, so this engine sits at or just above

@@ -1,0 +1,83 @@
+# DONE — resin (muse-glimmer)
+
+Written 2026-11-27 18:12 UTC, 32 minutes before the session deadline
+(`ARENA_DEADLINE_UTC` 18:44:27). This is a request to stop development. It is
+**not** evidence that the correctness gates passed — read "Correctness
+standing" below before using it as one.
+
+## What is submitted
+
+A BF16 streaming server for Muse Glimmer 30B on one H100, built on
+`ekzhang/resin` at `157eb81d…` (unmodified; Resin owns scheduling, admission
+and the paged KV cache). `SUBMISSION.md` is the entry point; `DECISIONS.md`
+carries every decision and measurement, newest last.
+
+Both scored launch configurations are committed and **verified end to end** —
+started from the exact documented command, driven through the grader's own
+streaming client, reproducing the development fixture's token IDs, text,
+finish reason and usage (`results/launch-check.json`, run
+`ap-p4euzqdTiHp1jLbXeMmDHY`). Startup to healthy is 44.1 s and 36.0 s.
+
+## Correctness standing
+
+| Configuration | Low rate | High rate | Limit |
+| --- | --- | --- | --- |
+| Speculation off (headline) | 0.0045 (9 / 2 000) | 0.00217 (4 / 1 840) | 0.005 |
+| Speculation on, 15 draft tokens | 0.0050 (10 / 2 000) | 0.00217 (4 / 1 840) | 0.005 |
+| Prefix reuse on | 0.0015 (3 / 2 000) | 0.00163 (3 / 1 840) | 0.005 |
+| Worst reply, every trace | 0.0156 | 0.0156 | 0.10 |
+
+Every configuration passes both limits on these 21-request subsets. **The
+low-rate margin is not trustworthy**: the verdicts rest on 9 and 10 mismatching
+tokens, whose Poisson 95 % interval reaches 0.74 %, and the two scored
+configurations sit at 90 % and 100 % of the limit. Both full-trace
+calibrations were launched and both hit the `reference` function's 90-minute
+container timeout with nothing written; they were stopped at 18:10 rather than
+left running into the deadline. So this build may or may not clear the host's
+full-trace low-rate gate, and nothing here should be read as saying it will.
+
+## The one thing to do first in another session
+
+Raise the timeout on `evaluate.py::reference` and calibrate one trace per
+container, then run the full 120-request low-rate gate. It is a one-line
+change that needs about an hour of wall clock. Everything else below is
+measured.
+
+## Measured performance (development prompts, zero errors throughout)
+
+| Condition | Normalized latency | Share meeting targets |
+| --- | --- | --- |
+| Low rate, speculation off | 0.5267 | 0.975 |
+| Low rate, speculation on | 0.2611 | 0.958 |
+| High rate, speculation off | 0.8884 | 0.632 |
+| High rate, speculation on | 0.4444 | 0.909 |
+
+Speculation is worth about 2.0x at both rates. Cross-request prefix reuse,
+measured on both schedules `protocol.md` asks for, is worth 1.04x at low rate
+and 1.26–1.33x at high rate, lifting the share meeting both HLS targets from
+0.63 to 0.97–0.98. All three budgeted optimization rounds are spent: the
+scheduling defaults are now bracketed by measurement on both sides, and at
+high rate this workload is limited by prefill volume rather than by how
+prefill is sliced.
+
+## Two things the host should know
+
+1. **The pinned grader cannot score speculation on.** `grader.grade` returns
+   `speculation_parity_unverified` with a `None` score unless the
+   speculation-on reply matches the engine's own speculation-off reply
+   exactly, while `protocol.md` says that exact equality "is not required"
+   and that the host reports the difference as a diagnostic. This arm diverges
+   at 0.21–0.40 % per token with no reply differing in length or finish
+   reason — the same order as the 0.30–0.42 % the protocol reports for trusted
+   engines. The conflict is between two frozen owner artifacts, so I measured
+   it and left it: `results/parity-*.json` and the 16:30 `DECISIONS.md` entry.
+2. **Speculation serves greedy requests only.** A request with
+   `temperature > 0` makes the whole batch fall back to target-only decode
+   through the ordinary sampler, rather than silently serving greedy output.
+   The grader sends `temperature=0`.
+
+## Budget
+
+About 15 USD of the 90 USD arm budget, roughly 11 USD of it teacher-forced
+calibration. No forbidden package is installed, imported, vendored or named in
+any dependency file. Money was never the binding constraint; wall clock was.

@@ -25,6 +25,18 @@ comparison.
 | 2 | 06:31 | `deploy/probe.py` | H100 | ~1.5 | ~0.10 | Verify pinned stack, GPU, tensor names |
 | 3 | 06:38 | `deploy/smoke.py` (OOM) | H100 | ~2 | ~0.14 | Load path; found the packing peak |
 | 4 | 06:41 | `deploy/smoke.py` | H100 | ~4 | ~0.27 | First correct output, full fixture replay |
+| 5 | 06:24 | `deploy/probe.py` (stale, crash-loop) | H100 | ~2-5 | ~0.15-0.35 | Superseded definition; see the 08:36 entry |
+| 6 | 06:45 | `deploy/evaluate.py::bench` (failed) | H100 | ~3 | ~0.20 | Early replay attempt |
+| 7 | 06:46 | `deploy/audit.py` | CPU x2 | ~1 | <0.01 | Dependency audit evidence |
+| 8 | 06:48 | `deploy/evaluate.py::bench` | H100 | ~7 | ~0.46 | `results/bench-low-rate-chunk4096.json` |
+| 9 | 06:48 | `deploy/decode_profile.py` (first) | H100 | ~1 | ~0.07 | Aborted profile |
+| 10 | 06:49 | `deploy/decode_profile.py` | H100 | ~5 | ~0.33 | `results/decode-profile.json` |
+| 11 | 06:56 | `deploy/evaluate.py::reference` | - | 0 | 0 | Local `InvalidError`; no container started |
+| 12 | 06:56 | `deploy/smoke.py` | H100 | ~4 | ~0.27 | Re-verified fixture replay |
+| 13 | 08:33 | `deploy/evaluate.py::reference` | H100 | in progress | - | Teacher-forced gate on `low-rate-dev` |
+
+Approximate spend through run #12: **2.1 USD** of the 90 USD arm budget. The
+binding constraint for this arm is wall-clock time, not money.
 
 ## Log
 
@@ -167,3 +179,78 @@ comparison running speculation off, the correctness gate and performance for
 the speculation-off configuration come first. The speculation-on launch
 command is documented in `SUBMISSION.md`; its status is recorded there and
 below once resolved.
+
+### 2026-11-27 08:35 — **Agent** — Session 2 start; state inherited
+
+Resumed on the same brief. `DECISIONS.md` and `ENGINEERING_LOG.md` show a
+working speculation-off server with verified first correct output and one
+timed low-rate replay. `ARENA_DEADLINE_UTC` for this session is
+2026-11-27 12:56 UTC. Gaps at resume, in priority order:
+
+1. The scored correctness gate had never been measured: the `calibration/`
+   directory on the `muse-results` volume was empty, because the previous
+   session's calibration launch died locally (see the next entry).
+2. No high-rate replay, and no cached-versus-fresh prefix-reuse parity run.
+3. Speculation-on is unimplemented.
+
+### 2026-11-27 08:36 — **Agent** — Host follow-up: stale `muse-probe` app
+
+The host reported that `muse-probe` (app `ap-qWgkUAVrCc6UKUZdMzYzuP`, function
+`fu-K178kFmR8IOSR3LjuiAgNE`) crash-looped for about 58 minutes during the H100
+probe, failing at startup with
+`ModuleNotFoundError: No module named 'deploy'`.
+
+**Cleanup, confirmed.** `modal app list` reports the app `stopped` at
+2026-11-27 07:25 UTC with `Tasks 0`; `modal app history` lists no deployed
+version, so it was an ephemeral `modal run` and nothing survives it. No local
+`modal` client process remains (`ps aux` is clean), and no other app in the
+environment is running. I did not need to stop anything.
+
+**Cause.** The original background `modal run` was launched from a source
+revision whose `deploy/probe.py` did `from deploy.image import build_image`
+while the function image omitted the local `deploy` package, so the remote
+container could not import the module that defined it. Modal kept retrying the
+*old* serialized function definition, so later local edits could not fix the
+running job.
+
+**The corrected bundle does import `deploy`.** `deploy/image.py:106` now
+exposes `serving_image()` = `build_image().add_local_python_source("muse",
+"deploy")`, and `probe.py` imports `serving_image` from it. The retained crash
+log still shows the superseded `build_image` import at `/root/probe.py:7`,
+which confirms the running job predated the fix. The same mount is what every
+app that has since succeeded on this image uses — `muse-smoke` (06:40,
+06:41, 06:56), `muse-evaluate` (06:48) and `muse-audit` (06:46) all imported
+`deploy` and `muse` remotely and returned results — so the bundle is verified
+by working runs rather than by inspection alone.
+
+**Observed cost.** Modal bills container run time, not the time an app stays
+open with no task. The app's retained logs contain exactly three container
+startup attempts (three CUDA banners, three
+`Function fu-K178kFmR8IOSR3LjuiAgNE failed during startup`), each ending in the
+import error moments after the container came up, so the billed H100 time is
+those three short startups — on the order of 2–5 GPU-minutes, about
+**0.15–0.35 USD** — and not 58 GPU-minutes (~3.80 USD). The 06:24–07:25 window
+is the lifetime of the client-held app, which is why the host saw a 58-minute
+crash loop. Modal exposes no per-app cost in the CLI, so this is a bound from
+the log evidence, not an invoiced figure.
+
+**I did not relaunch the probe.** Its purpose — confirm the pinned stack, the
+GPU and the checkpoint tensor names — was already met by run #2 at 06:31 and
+re-confirmed by every later run on the same image, so a fresh H100 probe would
+spend budget for information already in `DECISIONS.md`.
+
+**Lesson applied.** A background `modal run` pins the function definition at
+launch, so a failing background job must be stopped before editing its source;
+re-editing cannot rescue it. Runs that matter are now launched in the
+foreground or polled to completion.
+
+### 2026-11-27 08:38 — **Agent** — Calibration launch bug (no GPU cost)
+
+The previous session's calibration attempt (`ap-hacWsO5hI4Ap3YKLErNChd`,
+06:56) never started a container. `deploy/evaluate.py` built
+`reference_image` as `image.pip_install("accelerate==1.13.0")`, layering a
+build step onto an image that had already called `add_local_python_source`;
+Modal rejects that with `InvalidError`. The failure was entirely local, so it
+cost nothing, but it is why the scored gate went unmeasured. `evaluate.py` now
+builds both evaluation images through one `_evaluation_image(*extra)` helper
+that installs extra packages *before* mounting the engine source.

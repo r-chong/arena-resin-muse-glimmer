@@ -19,16 +19,25 @@ from deploy.kernels import CACHE_MOUNT, CACHE_VOLUME, ENV as KERNEL_ENV
 ARM = Path(__file__).resolve().parent.parent
 GRADER = Path("/shared/bench/muse_grader")
 
-image = (
-    build_image()
-    .add_local_dir(GRADER, "/opt/grader", copy=True)
-    .env(KERNEL_ENV)
-    .add_local_python_source("muse", "deploy")
-)
+def _evaluation_image(*extra: str) -> modal.Image:
+    """Serving stack plus the grader sources.
+
+    Every build step has to precede the non-copying `add_local_python_source`
+    mount, so extra packages are installed before the engine source is added
+    rather than layered onto a finished image.
+    """
+
+    stack = build_image().add_local_dir(GRADER, "/opt/grader", copy=True).env(KERNEL_ENV)
+    if extra:
+        stack = stack.pip_install(*extra)
+    return stack.add_local_python_source("muse", "deploy")
+
+
+image = _evaluation_image()
 # `grader.reference.HFReference` loads the checkpoint with `device_map`, which
 # transformers routes through `accelerate`. It is a host-side diagnostic, so it
 # is added to this evaluation image only and never to the serving stack.
-reference_image = image.pip_install("accelerate==1.13.0")
+reference_image = _evaluation_image("accelerate==1.13.0")
 checkpoints = modal.Volume.from_name("muse-checkpoints", create_if_missing=True)
 results = modal.Volume.from_name("muse-results", create_if_missing=True)
 kernels = modal.Volume.from_name(CACHE_VOLUME, create_if_missing=True)

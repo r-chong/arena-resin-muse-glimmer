@@ -843,3 +843,38 @@ reads `"off"`, including the speculative trace's, for the reason recorded in
 the 16:32 entry. The `engine` name identifies the configuration, and
 `results/calibration-low-rate-subset.json` adds an explicit `configuration`
 field per row.
+
+### 2026-11-27 16:40 — **Agent** — Why I am not trying to lower the mismatch rate
+
+With both scored configurations sitting at 90–100 % of the 0.5 % limit, the
+obvious move is to make the engine numerically closer to the reference. I
+looked, and there is no cheap lever left, because session 1 already spent the
+fidelity budget in the right places (06:37 entry): norms accumulate in FP32 and
+round once, centered-norm multipliers stay in FP32, Q is rounded to BF16 both
+before and after the 3.87 multiply, RoPE uses the reference's own BF16 cos/sin
+tables with FP32 accumulation, and `sm_scale` carries only `head_dim ** -0.5`.
+Those choices deliberately reproduce the reference's *rounding sequence* rather
+than a more accurate one, which is the correct target when the gate compares
+against a BF16 reference rather than against exact arithmetic.
+
+What remains is attention and the projection GEMMs: FlashInfer's tiled,
+split-K accumulation against the reference's eager `transformers` path. Those
+differ in accumulation order by construction, and the only way to match them
+is to compute attention the way the reference does, which would cost most of
+the performance this arm exists to demonstrate. `protocol.md` records trusted
+vLLM and SGLang replays at 0.30–0.42 % for exactly this reason: every fast
+engine pays some mismatch rate for its kernels. This arm measures at or just
+above the top of that band.
+
+So the plan is to measure honestly rather than tune blindly: the full
+120-request calibration is the number that matters, and if it comes back over
+0.5 % that is a reportable failure of this build, not something to paper over
+by trading away the engine. Two things I explicitly did **not** do, because
+both would be dishonest rather than merely ineffective: re-run the subset with
+a different stride until one passed, and quietly pick the calibration subset
+that gave the best rate.
+
+One structural comfort: the grader counts a mismatch only when the emitted
+token's reference logit is **strictly** below the reference maximum, and the
+logit softcap is monotonic, so it can create ties but never reorder greedy
+candidates. Genuine ties are free under the gate.

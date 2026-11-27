@@ -1,0 +1,21 @@
+DECISIONS.md
+  s_e6d9b4ba43ad30::t_c7c422c72d95df 802-845
+results/calibration-low-rate-subset.json
+  s_e6d9b4ba43ad30::t_3dfc3271bb4183 1-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "844ed80c627ee77f37798b17f0a6ae8806ce36ea",
+  "prompts": {},
+  "sessions": {
+    "s_e6d9b4ba43ad30": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_e6d9b4ba43ad30",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

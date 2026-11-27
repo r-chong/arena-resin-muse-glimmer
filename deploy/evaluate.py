@@ -63,6 +63,7 @@ def bench(
     prefix_cache: bool = False,
     prefill_chunk_size: int = 4096,
     max_num_seqs: int = 64,
+    max_batch_tokens: int = 0,
     max_tokens_scale: float = 1.0,
     workload_label: str | None = None,
     publish_kernels: bool = True,
@@ -95,6 +96,7 @@ def bench(
             device="cuda:0",
             prefill_chunk_size=prefill_chunk_size,
             max_num_seqs=max_num_seqs,
+            max_batch_tokens=max_batch_tokens or None,
             speculative_draft_tokens=draft_tokens,
             drafter=DRAFTER if draft_tokens else None,
         )
@@ -376,6 +378,7 @@ def main(
     prefix_cache: bool = False,
     prefill_chunk_size: int = 4096,
     max_num_seqs: int = 64,
+    max_batch_tokens: int = 0,
     workload_label: str = "",
     check_reference: bool = True,
     draft_tokens: int = 0,
@@ -389,6 +392,7 @@ def main(
             prefix_cache=prefix_cache,
             prefill_chunk_size=prefill_chunk_size,
             max_num_seqs=max_num_seqs,
+            max_batch_tokens=max_batch_tokens,
             workload_label=workload_label or None,
             draft_tokens=draft_tokens,
         )

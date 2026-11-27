@@ -8,11 +8,22 @@ path; `muse/` reimplements the architecture against Resin.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import modal
 
 from deploy.image import build_image
 
-app = modal.App("muse-drafter-probe", image=build_image().add_local_python_source("muse", "deploy"))
+ARM = Path(__file__).resolve().parent.parent
+
+image = (
+    build_image()
+    .pip_install("pytest==9.0.1")
+    .add_local_dir(ARM / "tests", "/opt/tests", copy=True)
+    .add_local_python_source("muse", "deploy")
+)
+ARM = Path(__file__).resolve().parent.parent
+app = modal.App("muse-drafter-probe", image=image)
 volume = modal.Volume.from_name("muse-checkpoints", create_if_missing=True)
 
 DRAFTER = "/ckpt/Muse-Glimmer-30B-assistant/c676cce91658f9568aaf264a416211e2782735b7"
@@ -61,3 +72,20 @@ def reference_source(name: str = "modeling") -> str:
 @app.local_entrypoint()
 def main(what: str = "tensors"):
     print(tensors.remote() if what == "tensors" else reference_source.remote(what))
+
+
+@app.function(cpu=4.0, timeout=900)
+def tests() -> str:
+    """Run the repository's test suite inside the serving image."""
+
+    import subprocess
+
+    result = subprocess.run(
+        ["python", "-m", "pytest", "-q", "/opt/tests"],
+        capture_output=True,
+        text=True,
+        cwd="/root",
+    )
+    output = f"exit={result.returncode}\n{result.stdout}\n{result.stderr}"
+    print(output, flush=True)
+    return output

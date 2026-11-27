@@ -30,7 +30,18 @@ Scored conditions measured so far, all with cross-request prefix reuse off:
 | Low rate, speculation off | 0.5267 | 0.975 | 25.41 | 0 |
 | Low rate, speculation on | **0.2611** | 0.958 | 9.96 | 0 |
 | High rate, speculation off | 0.8884 | 0.632 | 45.11 | 0 |
-| High rate, speculation on | see `bench-high-rate-spec.json` | | | |
+| High rate, speculation on | **0.4444** | 0.909 | 18.86 | 0 |
 
-Speculation on is 2.02x better than off on the low-rate aggregate. Both modes
-returned the same 10 688 output tokens for the same schedule.
+Speculation is worth about **2.0x** on the normalized-latency aggregate at both
+rates (2.02x low, 2.00x high), and at high rate it lifts the share of requests
+meeting both HLS targets from 0.63 to 0.91. Every replay of a given schedule
+returned the same output-token total with speculation on and off (10 688 at low
+rate, 21 344 at high), and none produced an error.
+
+`protocol.md` expects speculation to help most when few requests share the GPU.
+It helps just as much here at 4.5 req/s, because one verified block is a single
+ragged target pass over `(draft tokens + 1)` rows per sequence: its cost is
+amortized across the whole batch, while it still commits several tokens per
+sequence per step. Acceptance falls from 34.6 % on the fixture prompt to 18-24 %
+on the mixed development workload, and the high-rate replay still commits 4.58
+tokens per block.

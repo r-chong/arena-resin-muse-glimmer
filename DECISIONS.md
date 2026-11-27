@@ -398,3 +398,34 @@ is rounding and not a commit or rollback fault:
 reference logit is **strictly** below the reference maximum, so a genuine tie
 costs nothing against the gate. Each mode is held to the BF16 gate on its own
 trace, which is also what the protocol prescribes.
+
+### 2026-11-27 09:18 — **Agent** — All four scored conditions measured
+
+The same two schedules, replayed verbatim in each mode, prefix reuse off:
+
+| Condition | Normalized latency (geomean, lower better) | Share meeting targets | TTFT mean / p90 ms | TPOT mean / p90 ms | Errors |
+| --- | --- | --- | --- | --- | --- |
+| Low rate, speculation off | 0.5267 | 0.975 | 119 / 393 | 25.4 / 29.9 | 0 |
+| Low rate, speculation on | **0.2611** | 0.958 | 120 / 366 | 10.0 / 20.0 | 0 |
+| High rate, speculation off | 0.8884 | 0.632 | 176 / 512 | 45.1 / 65.4 | 0 |
+| High rate, speculation on | **0.4444** | 0.909 | 188 / 573 | 18.9 / 36.6 | 0 |
+
+Speculation is worth 2.02x at low rate and 2.00x at high rate on the scored
+aggregate, and at high rate it takes the share of requests meeting both HLS
+targets from 0.63 to 0.91. Each schedule returned the same output-token total
+in both modes (10 688 and 21 344), and no replay produced an error.
+
+**Speculation helps as much at high rate as at low rate**, which is not what
+`protocol.md` anticipates ("speculation helps most when few requests share the
+GPU"). The reason is visible in the earlier high-rate analysis: at 4.5 req/s
+this engine is limited by TPOT, where mean 45 ms sits against a 50 ms target,
+and not by decode throughput. One verified block is a single ragged target pass
+over `(drafts + 1)` rows per sequence, so its cost amortizes across the batch
+while still committing 4.58 tokens per sequence per step. Acceptance drops from
+34.6 % on the fixture prompt to 18-24 % on the mixed development workload,
+which is the honest number for a scored replay.
+
+TTFT is marginally worse with speculation on (mean 188 against 176 ms at high
+rate), as expected: a verified block occupies the GPU longer than a one-token
+decode step, so an arriving prefill waits slightly longer. The trade is heavily
+favourable because TPOT, not TTFT, is what misses targets here.

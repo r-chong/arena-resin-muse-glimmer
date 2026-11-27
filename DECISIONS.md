@@ -669,3 +669,42 @@ rescues high-rate speculation off, because the condition is bound by prefill
 volume. The two levers that do move it are the ones that remove or amortize
 that work: speculation (0.8884 -> 0.4444) and cross-request prefix reuse
 (0.8884 -> 0.6707, next entry).
+
+### 2026-11-27 16:20 — **Agent** — The submitted launch commands now actually run (runs `ap-MkqSezVMsYsEFi9xODV5GI`, `ap-CTVqLs17LPD5p5v4PBxXBU`)
+
+Auditing the submission against the run accounting found a gap worth more than
+any tuning left in the session: **no run had ever executed the command
+`SUBMISSION.md` hands the host.** Every GPU job here — `smoke.py`,
+`evaluate.py::bench`, `speculate_check.py`, `decode_profile.py` — constructs
+`MuseGlimmerCudaRunner` and `CompletionServer` in-process. `python -m
+muse.launch` was exercised only by `deploy/serve.py`, which the accounting
+shows was never run. So the argument wiring, startup ordering, warmup, the
+port opening and teardown of the one path that is actually submitted were
+untested, and a failure there scores zero in every condition no matter how
+good the engine is.
+
+`deploy/launch_check.py` runs each scored configuration's documented command
+verbatim as a subprocess, waits on `/health`, and replays the development
+fixture through the grader's own streaming client
+(`results/launch-check.json`):
+
+| Configuration | Startup to healthy | `/health` | `/v1/models` | `/metrics` | `/reset_prefix_cache` | Fixture tokens / text / usage |
+| --- | --- | --- | --- | --- | --- | --- |
+| Speculation off | 44.1 s | ok | ok | 200 | `{"success": true}` | all match |
+| Speculation on, 15 draft tokens | 36.0 s | ok | ok | 200 | `{"success": true}` | all match |
+
+`grader.check_completion` passes on both, and both reproduce the fixture's 16
+verified reference token IDs, its exact text and its usage. The first attempt
+failed on a bug in the *check*, not the server — `/metrics` serves Prometheus
+text and the harness parsed every endpoint as JSON — which is itself a small
+argument for running the submitted path rather than reasoning about it.
+
+Two things worth recording from the output:
+
+- **Startup is 36–44 s**, not minutes, because the weights come off the
+  `muse-checkpoints` volume. Any host-side startup timeout above a minute is
+  comfortable.
+- `/v1/models` advertises three ids: the checkpoint's absolute path,
+  `muse-glimmer-30b`, and the alias `muse-grading` the grader asks for. The
+  path entry is cosmetic but it leaks a container filesystem path, so it is
+  noted here rather than silently left.

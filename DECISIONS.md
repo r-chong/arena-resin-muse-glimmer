@@ -634,6 +634,27 @@ I did not rewrite them, because editing stored measurement evidence after the
 fact is worse than labelling it. The host's own replay sets these fields from
 `grader drive --mode/--drafter-sha256`, so submitted traces are unaffected.
 
+### 2026-11-27 16:05 — **Agent** — A finished 46-minute gate was thrown away by a volume rename
+
+Session 3 opened by checking what the scored gate actually said, and found
+`calibration/` on the results volume empty. Run #27 and run #13 both finished
+their teacher-forcing and then lost it: `grader.write_json` writes to a
+`NamedTemporaryFile` in the output's parent directory and renames it into
+place, and a rename inside a Modal volume mount raises
+`OSError: [Errno 1] Operation not permitted`. `grader.main` catches `OSError`,
+prints `grader: ...` and returns 1, so the job exited non-zero with every
+measurement discarded after the expensive part was already done.
+
+`deploy/evaluate.py::reference` now points the grader at container-local disk
+and copies the finished report onto the volume itself. The fix was already
+written at the end of session 2 but uncommitted and never run, so the gate was
+still unmeasured when this session began; it is committed as `5e20ba0` and both
+gates below ran on it.
+
+The general lesson, and the reason this gets its own entry: a Modal volume is
+not a POSIX filesystem, and any third-party writer that stages through a
+temporary file plus rename will fail on one. Write to `/tmp` and copy.
+
 ### 2026-11-27 16:12 — **Agent** — Optimization round three: finer prefill rejected, the default is bracketed
 
 Round two rejected a *wider* batch token budget at high-rate speculation off,

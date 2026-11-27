@@ -302,9 +302,14 @@ def reference(label: str, traces: str = "", workload: str = "") -> str:
     import accelerate
 
     labels = [name for name in traces.split(",") if name] or [label]
-    output = f"/out/calibration/{label}.json"
-    Path(output).parent.mkdir(parents=True, exist_ok=True)
-    Path(output).unlink(missing_ok=True)
+    # `grader.write_json` writes a temporary file and renames it into place.
+    # A rename inside a Modal volume raises `Operation not permitted`, which
+    # discarded a completed 46-minute calibration, so the grader writes to
+    # container-local disk and the result is copied onto the volume after.
+    local = Path(f"/tmp/calibration/{label}.json")
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.unlink(missing_ok=True)
+    output = str(local)
     arguments = ["calibrate", "--trace"]
     arguments += [f"/out/traces/{name}.json" for name in labels]
     code = grader.main(
@@ -320,11 +325,17 @@ def reference(label: str, traces: str = "", workload: str = "") -> str:
             output,
         ]
     )
-    results.commit()
     if code:
+        results.commit()
         return json.dumps({"exit_code": code, "label": label})
-    report = json.loads(Path(output).read_text())
+    body = local.read_text()
+    published = Path(f"/out/calibration/{label}.json")
+    published.parent.mkdir(parents=True, exist_ok=True)
+    published.write_text(body)
+    results.commit()
+    report = json.loads(body)
     report["accelerate"] = accelerate.__version__
+    report["traces_calibrated"] = labels
     return json.dumps(report, indent=2)
 
 

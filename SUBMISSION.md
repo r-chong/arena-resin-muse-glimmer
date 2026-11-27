@@ -247,6 +247,39 @@ loads the pinned HF BF16 reference (`transformers`, read and run only as a test
 reference, never in the serving path) and teacher-forces stored traces through
 `grader.calibrate`. Results land in `results/calibration-*.json`.
 
+Measured on development prompts, 21-request subsets of each schedule
+(`results/calibration-low-rate-subset.json`,
+`results/calibration-high-rate-subset.json`):
+
+| Configuration | Low rate | High rate | Limit |
+| --- | --- | --- | --- |
+| Speculation off (headline) | 0.0045 (9 / 2 000 tokens) | 0.00217 (4 / 1 840) | 0.005 |
+| Speculation on, 15 draft tokens | 0.0050 (10 / 2 000) | 0.00217 (4 / 1 840) | 0.005 |
+| Prefix reuse on | 0.0015 (3 / 2 000) | 0.00163 (3 / 1 840) | 0.005 |
+| Worst reply, every trace | 0.0156 (1 token in 64) | 0.0156 | 0.10 |
+
+**Every configuration passes both limits, and the low-rate margin is thin
+enough that it should be read with care.** At low rate the two scored
+configurations land at 90 % and 100 % of the overall limit. The verdicts also
+rest on single-digit event counts — 9, 10 and 3 mismatching tokens at low rate,
+4, 4 and 3 at high rate — so the Poisson 95 % interval around them is wide
+(roughly 0.16–0.74 % for the low-rate speculation-off figure). A subset was the
+only way to measure every mode within the session, because teacher-forcing a
+30B reference costs far more than a replay.
+
+Low rate is the harder gate here, and the difference is prompt mix rather than
+request rate: the two subsets sample different schedules, and the independent
+speculation parity measurement halves between the same two schedules by the
+same factor. Full-trace calibrations of the scored traces are the authoritative
+number; see `DECISIONS.md` for whichever of them completed.
+
+For comparison, `protocol.md` records trusted vLLM and SGLang replays at
+0.30–0.42 % against the same reference, so this engine sits at or just above
+the top of that band at low rate and inside it at high rate. The reason is
+accumulation order in attention and the projection GEMMs, which is the price
+of the kernels; the rounding-sensitive scalar work (norms, RoPE, the Q scale,
+the logit softcap) was deliberately matched to the reference's own sequence.
+
 ## Measured performance
 
 One H100 80 GB, development prompts, the protocol's two offered rates, each

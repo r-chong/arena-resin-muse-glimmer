@@ -1,11 +1,12 @@
 {
   "run": {
-    "id": "ap-MkqSezVMsYsEFi9xODV5GI (first attempt, harness bug) / this run",
+    "id": "ap-p4euzqdTiHp1jLbXeMmDHY",
     "utc": "2026-11-27T16:18Z",
     "gpu": "NVIDIA H100 80GB HBM3",
     "what": "Runs each scored configuration's documented launch command from SUBMISSION.md verbatim as a subprocess, waits on /health, then replays /shared/fixtures/development-smoke.json through the grader's own streaming client and checks the served tokens, text, finish reason and usage against the fixture's verified reference.",
     "why": "Every other GPU job in this repository builds the runner and the HTTP server in-process. `python -m muse.launch` is what the host is told to run, and it had never been executed end to end.",
-    "command": "modal run deploy/launch_check.py"
+    "command": "modal run deploy/launch_check.py",
+    "first_attempt": "ap-MkqSezVMsYsEFi9xODV5GI \u2014 failed on a bug in this check, not the server: /metrics serves Prometheus text and the harness parsed every endpoint as JSON."
   },
   "summary": {
     "draft_tokens=0": "ok",

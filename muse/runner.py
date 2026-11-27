@@ -486,9 +486,7 @@ class MuseGlimmerCudaRunner(CudaRunner):
                 attended.view(tokens, heads),
                 packed,
                 attention.gate_offset,
-                torch.empty_like(normalized[:, :heads])
-                if heads <= config.hidden_size
-                else torch.empty(
+                torch.empty(
                     (tokens, heads), dtype=torch.bfloat16, device=self.device
                 ),
             )

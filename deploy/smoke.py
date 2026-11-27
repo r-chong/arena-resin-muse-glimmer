@@ -12,16 +12,17 @@ from pathlib import Path
 
 import modal
 
-from deploy.image import serving_image
+from deploy.image import build_image
 
 ARM = Path(__file__).resolve().parent.parent
 GRADER = Path("/shared/bench/muse_grader")
 FIXTURE = Path("/shared/fixtures/development-smoke.json")
 
 image = (
-    serving_image()
+    build_image()
     .add_local_dir(GRADER, "/opt/grader", copy=True)
     .add_local_file(FIXTURE, "/opt/fixtures/development-smoke.json", copy=True)
+    .add_local_python_source("muse", "deploy")
 )
 volume = modal.Volume.from_name("muse-checkpoints", create_if_missing=True)
 app = modal.App("muse-smoke", image=image)

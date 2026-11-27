@@ -17,6 +17,20 @@ turns, and HLS's latency targets per category.
 | `bench-*.json` | Timed development replays. `normalized_latency_geomean` is the HLS per-request `max(ttft/target, tpot/target)`, geometric mean |
 | `calibration-*.json` | Teacher-forced mismatch rate of a replay against the pinned HF BF16 reference |
 | `prefix-reuse-*.json` | Reuse-enabled versus reuse-disabled replays of one schedule, and their token-level parity |
+| `speculation-conditioning.json` | Acceptance rate for all four readings of the DFlash drafter's ambiguous contract details, measured on one loaded model |
+| `speculation-parity.json` | Speculative versus target-only decode in one process: speedup, acceptance, and the fixture's verified tokens |
 
 `normalized_latency_geomean` is not a score: the HLS score divides a matched
 baseline's value by the arm's. Lower is better here.
+
+Scored conditions measured so far, all with cross-request prefix reuse off:
+
+| Condition | Normalized latency (lower better) | Share meeting targets | TPOT mean ms | Errors |
+| --- | --- | --- | --- | --- |
+| Low rate, speculation off | 0.5267 | 0.975 | 25.41 | 0 |
+| Low rate, speculation on | **0.2611** | 0.958 | 9.96 | 0 |
+| High rate, speculation off | 0.8884 | 0.632 | 45.11 | 0 |
+| High rate, speculation on | see `bench-high-rate-spec.json` | | | |
+
+Speculation on is 2.02x better than off on the low-rate aggregate. Both modes
+returned the same 10 688 output tokens for the same schedule.

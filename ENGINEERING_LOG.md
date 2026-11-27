@@ -17,3 +17,21 @@ Times are UTC on 2026-11-27. The session clock runs 06:11–12:11.
 | 06:38 | First GPU smoke run OOMed during projection packing; fixed the loader to pack layer by layer. |
 | 06:44 | **First correct output.** The fixture's 16 token IDs, its text, its finish reason and its usage all match, through the Engine API and through the grader's own streaming client. |
 | 06:47 | Started the development benchmark and the teacher-forced reference check, and the dependency audit. |
+| ~07:25 | Session 1 ended. The calibration launch had failed locally and the stale `muse-probe` app was still held open by its client. |
+
+## Session 2 — 2026-11-27, 08:32 onward
+
+| Time | Activity |
+| --- | --- |
+| 08:32 | Read `DECISIONS.md` and `ENGINEERING_LOG.md`, then checked live Modal state first: every app was already stopped, so nothing was burning budget. |
+| 08:36 | Closed out the host's `muse-probe` follow-up: confirmed cleanup, confirmed the corrected bundle imports `deploy`, bounded the billed cost from the three retained startup attempts, and recorded all of it. Did not relaunch the probe — run #2 and every later run already cover what it would report. |
+| 08:38 | Found why the correctness gate was never measured: `deploy/evaluate.py` layered `pip_install` onto an image that had already mounted local source, which Modal rejects. Fixed and relaunched the calibration. |
+| 08:40 | First high-rate replay (4.5 req/s, the protocol's scored rate). 242 requests, zero errors, but only 62 % meet both latency targets against 97.5 % at low rate. |
+| 08:52 | Measured the committed prefill-chunk default (1024) against 4096 on the identical schedule. 1024 wins marginally on both scored aggregates, so the default stands on evidence. |
+| 08:55 | Read the DFlash drafter's `transformers` reference as a test reference and the model card; probed the drafter checkpoint's 58 tensors. No `embed_tokens` and no `lm_head`: it reuses the target's. |
+| 09:00 | Wrote `muse/drafter.py` and `muse/speculate.py` and wired Resin's `draft -> target_verify -> commit` contract into the runner. Reused `expand_gemma4_decode_batch`, so verification runs through the existing ragged prefill path. |
+| 09:02 | First speculative run: correct but slow — 13.7 % acceptance, 1.03x. The fixture's verified tokens matched in both modes. |
+| 09:06 | Swept the drafter's two ambiguous contract details on one loaded model. 0-based layer indices with raw embedding rows give 54 % acceptance against 15 %. |
+| 09:07 | Re-verified: **2.35x** over target-only on 192 fixture tokens, 6.19 tokens committed per block, fixture tokens still exact. |
+| 09:10 | Speculation-on low-rate replay through the real server: normalized latency 0.2611 against 0.5267 with speculation off — **2.02x** on the scored aggregate, zero errors, identical output-token count. |
+| 09:12 | Launched the speculation-on high-rate replay. |

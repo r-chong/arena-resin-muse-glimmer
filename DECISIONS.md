@@ -288,3 +288,113 @@ high-rate report. `deploy/evaluate.py` now writes every report to
 `/out/reports/<label>.json` before returning, and the 4096 summary in
 `results/bench-high-rate-chunk4096.json` was recomputed from the stored trace
 and workload, which are the measurement of record either way.
+
+### 2026-11-27 09:05 — **Agent** — DFlash speculative decoding implemented
+
+The previous session deferred speculation; it is half the scored conditions, so
+this session built it. The pinned drafter is a 5-layer block-diffusion model:
+one forward pass denoises a 16-slot block whose slot 0 holds the last accepted
+token and whose other 15 slots start as `mask_token_id`, attending
+bidirectionally over `[context; window]`, where the context is one shared
+projection of the target's hidden states at `target_layer_ids`.
+
+**Why this is safe to add late.** Resin's contract is
+`draft -> target_verify [anchor, drafts] -> commit`, and
+`resin.backend.speculative` accepts the longest draft prefix that equals the
+target's own greedy token, then appends one target token. Emitted tokens are
+therefore target-greedy *by construction*: the drafter can be cold, evicted,
+truncated or simply wrong and the output does not change, only the speed. Every
+variant in the conditioning sweep below reproduced the target-only tokens,
+which demonstrates the invariant rather than assuming it.
+
+**What made it tractable.** `resin.models.gemma4.plan` — already a dependency,
+already used by `muse/plan.py` — ships `expand_gemma4_decode_batch`, which
+turns a one-token decode batch into a `width = drafts + 1` ragged batch with
+the right positions, page tables and append destinations. Verification is then
+just the existing chunked-prefill path, which already applies causal masking
+and the sliding window, so no new attention kernel was needed. The decode plan
+is built with `decode_lookahead = 15` and the sliding page table is trimmed to
+`sliding_window + 15`, because a block's oldest query sits 15 positions behind
+its newest and needs that many more keys retained.
+
+**Context cache.** Context K/V is a per-position function of the projected
+context, identical for every drafter layer, so each committed token's entry is
+computed once and cached: 20 KiB per token per sequence, a ring of
+`--drafter-context-tokens` (default 1024) positions. The ring needs no
+rotation. Attention is permutation invariant over keys and RoPE is applied
+before the write, so a validity mask over the stored absolute positions selects
+the right keys wherever they sit. Rows are assigned per sequence ID and evicted
+least-recently-used; a recycled row is cleared so it cannot expose another
+sequence's context.
+
+**Cost.** Drafter weights are 5.1 GiB (2.56 B parameters — the 19 968-wide MLP
+dominates) and the context ring 0.31 GiB at 16 sequences, which takes the KV
+pool from 19.71 to 14.61 GiB. Verification runs eagerly: `width` query rows per
+sequence do not fit the decode graph catalog, and a second capture catalog that
+also exported drafter context was out of scope for this session. Speculation
+**off** is untouched and keeps graphed decode.
+
+### 2026-11-27 09:06 — **Agent** — Drafter conditioning settled by measurement
+
+Two details of the drafter's contract are genuinely ambiguous from the
+checkpoint and the model card:
+
+1. `target_layer_ids = [1, 13, 25, 37, 49]` — 0-based target layer indices, or
+   indices into the reference's `hidden_states` tuple, whose entry *k* is the
+   output of layer *k-1*?
+2. `noise_embeds` — the target's normed input embedding, which is what the
+   reference's `get_input_embeddings()` returns, or the raw embedding rows?
+
+Both only affect draft quality, so rather than guess I measured all four
+combinations against acceptance rate on one loaded model, clearing the context
+ring between variants (`results/speculation-conditioning.json`):
+
+| `target_layer_ids` reading | `noise_embeds` | Acceptance | Tokens/block |
+| --- | --- | --- | --- |
+| 0-based layer indices | raw | **0.543** | **9.14** |
+| hidden-state tuple indices | raw | 0.467 | 8.00 |
+| hidden-state tuple indices | normed | 0.158 | 3.37 |
+| 0-based layer indices | normed | 0.153 | 3.30 |
+
+The engine now exports the outputs of layers 1, 13, 25, 37 and 49 and feeds the
+drafter unnormalized embedding rows. The losing readings cost two thirds of the
+acceptance rate and no correctness. Note that the RMS norm on the embedding is
+scale-invariant per token, so the choice only moves the drafter's residual
+stream, not its first `input_layernorm`.
+
+### 2026-11-27 09:07 — **Agent** — Speculation measured, and its divergence diagnosed
+
+192 greedy tokens from the development fixture prompt, drafter attached and
+detached in one process (`results/speculation-parity.json`):
+
+| Mode | Output tokens/s | Seconds | Acceptance | Tokens/block |
+| --- | --- | --- | --- | --- |
+| target-only | 31.8 | 6.041 | — | — |
+| speculative | **74.8** | 2.567 | 0.346 | 6.19 |
+
+**2.35x**, and both modes reproduce the fixture's 16 verified reference tokens
+exactly. The target-only figure here is eager (graphs are off whenever a
+drafter is loaded), so it is not the scored speculation-off number; the graphed
+spec-off server measures 22-25 ms per decode step.
+
+Over 192 tokens the two sequences first differ at index **110**. That is the
+BF16 difference `protocol.md` anticipates — "verifying a draft block in one
+pass changes BF16 rounding", and "exact token equality with the engine's own
+speculation-off output is not required". Two independent reasons to believe it
+is rounding and not a commit or rollback fault:
+
+- The divergence index is identical to an earlier run whose drafter
+  conditioning gave 13.7 % acceptance instead of 34.6 %. Block boundaries were
+  completely different, so a fault in acceptance, commit, rollback or cache
+  addressing would have moved the first divergence; a near-tie in the
+  sequence's own logits does not.
+- Verification reads the same keys as single-token decode by construction: the
+  trim keeps `sliding_window + 15` keys, and at index 110 the context is far
+  shorter than the window, so no key is excluded either way. What differs is
+  the kernel — a ragged prefill pass instead of the decode wrapper — and hence
+  the accumulation order.
+
+`reference.HFReference._count` scores a token as a mismatch only when its
+reference logit is **strictly** below the reference maximum, so a genuine tie
+costs nothing against the gate. Each mode is held to the BF16 gate on its own
+trace, which is also what the protocol prescribes.

@@ -799,3 +799,47 @@ required by the protocol — it applies the BF16 gate to both traces — and reu
 diverges at a similar rate to speculation (51/242 and 46/242 requests, 83–84 %
 identical prefixes, no length or finish-reason differences), for the same
 reason: it moves where a prompt's chunk boundaries fall.
+
+### 2026-11-27 16:36 — **Agent** — The correctness gate, measured at last — and it has almost no margin (run `ap-Y77DKlJRioJCBXGS6TiYPb`)
+
+This arm's first teacher-forced BF16 measurement, three low-rate modes in one
+container, 21-request subset (`results/calibration-low-rate-subset.json`):
+
+| Configuration | Overall mismatch rate | Limit | Worst reply | Per-reply limit | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| Speculation off (headline) | 0.0045 | 0.005 | 0.015625 | 0.10 | pass |
+| Speculation on, 15 draft tokens | **0.0050** | 0.005 | 0.015625 | 0.10 | pass, exactly at the limit |
+| Prefix reuse on | 0.0015 | 0.005 | 0.015625 | 0.10 | pass |
+
+Reference: `transformers` 5.19.0, torch 2.15.0+cu132, bfloat16, revision
+`c4c4605f961877852b89b97478536bb3a26b6fd1` — read and run only as a test
+reference, never in the serving path.
+
+**All three pass, and I do not trust the margin.** Two reasons, and they point
+in the same direction:
+
+1. **The subset is too small to certify anything.** 21 requests carry about
+   1 870 generated tokens, so 0.0045 and 0.0050 are roughly 8 and 9
+   mismatching tokens. The Poisson 95 % interval on counts that small is about
+   0.15 %–0.82 %, which straddles the 0.5 % limit. A subset was the right call
+   when the alternative was no measurement at all, but it cannot answer the
+   question the host will ask.
+2. **The point estimates sit at 90 % and 100 % of the limit**, against the
+   0.30–0.42 % `protocol.md` reports for trusted vLLM and SGLang replays. So
+   the honest reading is that this engine is at or slightly worse than the
+   trusted band, not comfortably inside it.
+
+I launched the full 120-request calibration on both scored traces
+(`gate-low-rate-full`, run `ap-tSsa0qY54HoWI8b8`) immediately rather than
+report the subset as if it settled the matter. 10 688 tokens per trace gives
+roughly 50 mismatch events, tightening the interval about 2.4x.
+
+The per-reply rule is not the binding constraint and is not close to being
+one: every trace's worst reply is 1 mismatching token in 64, which is 0.0156
+against a 0.10 limit. The overall rate is what matters.
+
+Note for whoever reads the raw calibration file: every row's `mode` field
+reads `"off"`, including the speculative trace's, for the reason recorded in
+the 16:32 entry. The `engine` name identifies the configuration, and
+`results/calibration-low-rate-subset.json` adds an explicit `configuration`
+field per row.

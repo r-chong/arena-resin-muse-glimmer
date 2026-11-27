@@ -8,7 +8,7 @@ reversible execution choices. Newest entries go at the bottom.
 | Milestone | UTC time | Commit | Evidence |
 | --- | --- | --- | --- |
 | Arm created | 2026-11-27 06:04 | b73ab37 | repository initialized |
-| First correct output | | | |
+| First correct output | 2026-11-27 06:44 | f13cf0a | `results/smoke-development.json` (run #3) |
 | Benchmark-ready server | | | |
 
 ## Run accounting
@@ -23,6 +23,8 @@ comparison.
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 06:12 | `deploy/download.py` | CPU x8 | ~4 | <0.05 | Populate checkpoint + drafter volume |
 | 2 | 06:31 | `deploy/probe.py` | H100 | ~1.5 | ~0.10 | Verify pinned stack, GPU, tensor names |
+| 3 | 06:38 | `deploy/smoke.py` (OOM) | H100 | ~2 | ~0.14 | Load path; found the packing peak |
+| 4 | 06:41 | `deploy/smoke.py` | H100 | ~4 | ~0.27 | First correct output, full fixture replay |
 
 ## Log
 
@@ -123,3 +125,45 @@ The logit softcap is applied in a single fused kernel. Every step of it is
 monotonic, so it can only create ties, never reorder greedy candidates, and the
 grader counts a mismatch only when the emitted token's reference logit is
 strictly below the reference maximum.
+
+### 2026-11-27 06:40 — **Agent** — Layer-incremental weight loading
+
+The first load OOMed at 77.45 GiB for a 51.89 GiB model: the loader held a
+`state_dict()` and a `named_parameters()` dict alive across packing, so each
+layer's unpacked projections could not be freed when its packed copy was
+created. Loading now walks layer by layer, scoping the parameter lookup to one
+layer and packing immediately, so peak device memory is the model plus one
+layer's packed copies (about 0.65 GiB).
+
+### 2026-11-27 06:44 — **Agent** — First correct output (run #4)
+
+`deploy/smoke.py` on one H100, speculation off, prefix reuse off:
+
+- The 16 generated token IDs equal `/shared/fixtures/development-smoke.json`'s
+  verified reference exactly, through both the Engine API and the streaming
+  server.
+- The streamed text equals the fixture's expected text exactly, and
+  `grader.check_completion` accepts the finish reason and usage.
+- Eight concurrent copies of the prompt produce identical tokens.
+- Resin's committed result equals the streamed event sequence, so the server's
+  reconciliation step has nothing to add on this path.
+- Load 28.2 s, CUDA graph capture 50.1 s (12 decode buckets, 1–64 rows at a
+  512-page history width), weights 51.89 GiB, KV pool 19.71 GiB (8281 slabs),
+  sliding page table trimmed to 34 pages.
+- TTFT 32.1 ms for an 82-token prompt; 32 concurrent 128-token generations ran
+  at 1264 output tokens/s (about 25 ms per decode step).
+
+### 2026-11-27 06:45 — **Agent** — Speculative decoding deferred
+
+The official DFlash drafter is a 5-layer diffusion-style block model: it
+denoises a 16-slot block conditioned on a projection of the target's hidden
+states from layers 1, 13, 25, 37 and 49, with bidirectional attention over
+`[context; window]`. Supporting it means exporting five per-layer hidden states
+from the target forward for every sequence, a per-sequence context bank, and a
+graphed draft/verify/commit path with its own token-parity validation.
+
+With about five hours of session time left and the headline engine-only
+comparison running speculation off, the correctness gate and performance for
+the speculation-off configuration come first. The speculation-on launch
+command is documented in `SUBMISSION.md`; its status is recorded there and
+below once resolved.

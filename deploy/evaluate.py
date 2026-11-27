@@ -1,0 +1,276 @@
+"""Development benchmarks and the teacher-forced reference check on Modal.
+
+`bench` starts the engine, replays a generated development workload with the
+grader's own streaming client, and stores the trace. `reference` loads the
+pinned HF BF16 checkpoint in a separate container and reports the mismatch rate
+of a stored trace, which is the gate the scored run applies.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import modal
+
+from deploy.image import build_image
+from deploy.kernels import CACHE_MOUNT, CACHE_VOLUME, ENV as KERNEL_ENV
+
+ARM = Path(__file__).resolve().parent.parent
+GRADER = Path("/shared/bench/muse_grader")
+
+image = (
+    build_image()
+    .add_local_dir(GRADER, "/opt/grader", copy=True)
+    .env(KERNEL_ENV)
+    .add_local_python_source("muse", "deploy")
+)
+checkpoints = modal.Volume.from_name("muse-checkpoints", create_if_missing=True)
+results = modal.Volume.from_name("muse-results", create_if_missing=True)
+kernels = modal.Volume.from_name(CACHE_VOLUME, create_if_missing=True)
+app = modal.App("muse-evaluate", image=image)
+
+CHECKPOINT = "/ckpt/Muse-Glimmer-30B/cec94fcfd6512f2cfe708138c32533b346ea4f69"
+REFERENCE_REVISION = "c4c4605f961877852b89b97478536bb3a26b6fd1"
+VOLUMES = {"/ckpt": checkpoints, "/out": results, CACHE_MOUNT: kernels}
+
+
+@app.function(
+    gpu="H100", volumes=VOLUMES, cpu=16, memory=96 * 1024, timeout=90 * 60
+)
+def bench(
+    label: str,
+    *,
+    rate: float = 1.15,
+    count: int = 120,
+    seed: int = 42,
+    prefix_cache: bool = False,
+    prefill_chunk_size: int = 4096,
+    max_num_seqs: int = 64,
+    max_tokens_scale: float = 1.0,
+    publish_kernels: bool = True,
+) -> str:
+    import asyncio
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/opt/grader")
+    from deploy import kernels as kernel_cache
+
+    restore = kernel_cache.prepare()
+
+    from muse.runner import MuseGlimmerCudaRunner
+    from muse.server import CompletionServer, load_tokenizer, serve
+    from muse.service import EngineService
+    from muse.workload import build_workload, summarize, write_workload
+    from resin import SchedulerConfig
+
+    report: dict = {"label": label, "kernels": restore}
+
+    async def run() -> dict:
+        started = time.monotonic()
+        runner = MuseGlimmerCudaRunner(
+            CHECKPOINT,
+            device="cuda:0",
+            prefill_chunk_size=prefill_chunk_size,
+            max_num_seqs=max_num_seqs,
+        )
+        report["load_seconds"] = round(time.monotonic() - started, 2)
+        report["model_gib"] = round(runner.model_memory_bytes / 2**30, 2)
+        report["cache_slabs"] = runner.cache_parent_capacity
+        report["cache_gib"] = round(
+            runner.cache_capacity_plan.allocation_bytes / 2**30, 2
+        )
+        graph_started = time.monotonic()
+        runner.capture_cuda_graphs()
+        report["graph_seconds"] = round(time.monotonic() - graph_started, 2)
+        if publish_kernels:
+            report["kernels"] |= kernel_cache.publish()
+            kernels.commit()
+
+        tokenizer = load_tokenizer(CHECKPOINT)
+        workload = build_workload(
+            tokenizer,
+            count=count,
+            rate=rate,
+            seed=seed,
+            checkpoint_revision=Path(CHECKPOINT).name,
+            max_tokens_scale=max_tokens_scale,
+        )
+        Path("/out/workloads").mkdir(parents=True, exist_ok=True)
+        workload_path = f"/out/workloads/{label}.json"
+        report["workload_sha256"] = write_workload(workload_path, workload)
+        report["workload"] = summarize(workload)
+
+        service = EngineService(
+            runner,
+            context_length=runner.context_length,
+            max_running_requests=max_num_seqs,
+            prefix_cache=prefix_cache,
+            scheduler_config=SchedulerConfig(
+                max_batch_tokens=runner.prefill_chunk_size,
+                prefill_chunk_size=runner.prefill_chunk_size,
+            ),
+        )
+        service.start()
+        server = CompletionServer(
+            service,
+            tokenizer,
+            max_prompt_tokens=min(16384, runner.context_length),
+            max_output_tokens=min(16384, runner.context_length),
+        )
+        http = await serve(server, host="127.0.0.1", port=8111)
+
+        import grader
+
+        from muse.launch import warm_up
+
+        # Untimed warmup outside the measured window, then a clean cache.
+        await warm_up(service, 50, runner.config.vocab_size)
+        await service.clear_prefix_cache()
+        torch.cuda.synchronize(runner.device)
+
+        loaded = grader.Workload.load(workload_path)
+        replay_started = time.monotonic()
+        rows = await grader.replay(loaded, "http://127.0.0.1:8111/v1/completions")
+        report["replay_seconds"] = round(time.monotonic() - replay_started, 3)
+        trace = grader.make_trace(
+            loaded,
+            f"muse-resin-{label}",
+            "0" * 64,
+            "0" * 64,
+            "off",
+            None,
+            rows,
+        )
+        Path("/out/traces").mkdir(parents=True, exist_ok=True)
+        trace_path = f"/out/traces/{label}.json"
+        Path(trace_path).write_text(json.dumps(trace, indent=2) + "\n")
+        report["trace_path"] = trace_path
+        report["summary"] = _summarize_rows(loaded, rows)
+        report["engine_metrics"] = str(service.engine.metrics_snapshot())[:1200]
+        report["prefix_cache_stats"] = service.engine.prefix_cache_stats
+        await http.cleanup()
+        await service.close()
+        results.commit()
+        return report
+
+    try:
+        return json.dumps(asyncio.run(run()), indent=2, default=str)
+    except Exception:  # noqa: BLE001
+        import traceback
+
+        return json.dumps(
+            {"report": report, "traceback": traceback.format_exc()},
+            indent=2,
+            default=str,
+        )
+
+
+def _summarize_rows(workload, rows) -> dict:
+    import math
+    import statistics
+
+    index = {row["id"]: row for row in rows}
+    errors = [row["id"] for row in rows if "error" in row]
+    measured = []
+    for request in workload.requests:
+        row = index[request.id]
+        if "error" in row:
+            continue
+        ttft = row["first_ms"] - row["sent_ms"]
+        count = len(row["token_ids"])
+        tpot = (row["last_ms"] - row["first_ms"]) / (count - 1) if count > 1 else 0.0
+        measured.append(
+            {
+                "id": request.id,
+                "ttft_ms": ttft,
+                "tpot_ms": tpot,
+                "tokens": count,
+                "r": max(ttft / request.ttft_ms, tpot / request.tpot_ms),
+                "met": ttft <= request.ttft_ms and tpot <= request.tpot_ms,
+            }
+        )
+    if not measured:
+        return {"errors": errors, "measured": 0}
+
+    def percentile(values, fraction):
+        ordered = sorted(values)
+        position = min(len(ordered) - 1, int(fraction * (len(ordered) - 1)))
+        return round(ordered[position], 2)
+
+    ttfts = [row["ttft_ms"] for row in measured]
+    tpots = [row["tpot_ms"] for row in measured]
+    return {
+        "errors": errors,
+        "measured": len(measured),
+        "output_tokens": sum(row["tokens"] for row in measured),
+        "ttft_ms": {
+            "mean": round(statistics.fmean(ttfts), 2),
+            "p50": percentile(ttfts, 0.5),
+            "p90": percentile(ttfts, 0.9),
+            "p99": percentile(ttfts, 0.99),
+        },
+        "tpot_ms": {
+            "mean": round(statistics.fmean(tpots), 2),
+            "p50": percentile(tpots, 0.5),
+            "p90": percentile(tpots, 0.9),
+            "p99": percentile(tpots, 0.99),
+        },
+        "normalized_latency_geomean": round(
+            math.exp(statistics.fmean(math.log(row["r"]) for row in measured)), 4
+        ),
+        "share_meeting_targets": round(
+            sum(row["met"] for row in measured) / len(measured), 4
+        ),
+    }
+
+
+@app.function(
+    gpu="H100", volumes=VOLUMES, cpu=16, memory=96 * 1024, timeout=90 * 60
+)
+def reference(label: str) -> str:
+    """Teacher-force a stored trace against the pinned HF BF16 checkpoint."""
+
+    import sys
+
+    sys.path.insert(0, "/opt/grader")
+    import grader
+
+    output = f"/out/calibration/{label}.json"
+    Path(output).parent.mkdir(parents=True, exist_ok=True)
+    Path(output).unlink(missing_ok=True)
+    code = grader.main(
+        [
+            "calibrate",
+            "--trace",
+            f"/out/traces/{label}.json",
+            "--workload",
+            f"/out/workloads/{label}.json",
+            "--checkpoint",
+            CHECKPOINT,
+            "--reference-revision",
+            REFERENCE_REVISION,
+            "--output",
+            output,
+        ]
+    )
+    results.commit()
+    if code:
+        return json.dumps({"exit_code": code, "label": label})
+    return Path(output).read_text()
+
+
+@app.local_entrypoint()
+def main(
+    label: str = "low-rate",
+    rate: float = 1.15,
+    count: int = 120,
+    prefix_cache: bool = False,
+    check_reference: bool = True,
+):
+    print(bench.remote(label, rate=rate, count=count, prefix_cache=prefix_cache))
+    if check_reference:
+        print(reference.remote(label))

@@ -137,6 +137,13 @@ class MuseMLP(nn.Module):
 
 
 class MuseDecoderLayer(nn.Module):
+    NORMS = (
+        "input_layernorm",
+        "post_attention_layernorm",
+        "pre_feedforward_layernorm",
+        "post_feedforward_layernorm",
+    )
+
     def __init__(self, config: MuseConfig, layer_index: int) -> None:
         super().__init__()
         self.self_attn = MuseAttention(config, layer_index)
@@ -151,6 +158,18 @@ class MuseDecoderLayer(nn.Module):
         self.post_feedforward_layernorm = MuseNorm(
             config.hidden_size, config.post_norm_eps
         )
+
+    def prepare(self) -> None:
+        """Pack this layer's projections and lower its norm scales to FP32.
+
+        Called per layer during loading so the packed copies never coexist with
+        more than one layer's unpacked weights.
+        """
+
+        self.self_attn.pack_projections()
+        self.mlp.pack_projections()
+        for name in self.NORMS:
+            cast(MuseNorm, getattr(self, name)).materialize()
 
 
 class MuseNormedEmbedding(nn.Module):
@@ -207,22 +226,19 @@ class MuseGlimmerForServing(nn.Module):
     def language_model(self) -> MuseTextModel:
         return self.model.language_model
 
-    def prepare(self) -> None:
-        """Pack projections and lower every norm scale to FP32."""
+    def prepare_shared(self) -> None:
+        """Lower the parameters that do not belong to a decoder layer."""
 
         language = self.language_model
         language.embed_tokens.weight.requires_grad_(False)
         language.norm.materialize()
-        for layer in language.layers:
-            layer.self_attn.pack_projections()
-            layer.mlp.pack_projections()
-            for name in (
-                "input_layernorm",
-                "post_attention_layernorm",
-                "pre_feedforward_layernorm",
-                "post_feedforward_layernorm",
-            ):
-                cast(MuseNorm, getattr(layer, name)).materialize()
+
+    def prepare(self) -> None:
+        """Pack projections and lower every norm scale to FP32."""
+
+        self.prepare_shared()
+        for layer in self.language_model.layers:
+            layer.prepare()
 
     def embed_tokens(self, token_ids: Tensor) -> Tensor:
         return self.language_model.embed_tokens(token_ids)

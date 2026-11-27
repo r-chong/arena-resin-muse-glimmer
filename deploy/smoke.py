@@ -13,6 +13,7 @@ from pathlib import Path
 import modal
 
 from deploy.image import build_image
+from deploy.kernels import CACHE_MOUNT, CACHE_VOLUME, ENV as KERNEL_ENV
 
 ARM = Path(__file__).resolve().parent.parent
 GRADER = Path("/shared/bench/muse_grader")
@@ -22,9 +23,11 @@ image = (
     build_image()
     .add_local_dir(GRADER, "/opt/grader", copy=True)
     .add_local_file(FIXTURE, "/opt/fixtures/development-smoke.json", copy=True)
+    .env(KERNEL_ENV)
     .add_local_python_source("muse", "deploy")
 )
 volume = modal.Volume.from_name("muse-checkpoints", create_if_missing=True)
+kernels = modal.Volume.from_name(CACHE_VOLUME, create_if_missing=True)
 app = modal.App("muse-smoke", image=image)
 
 CHECKPOINT = "/ckpt/Muse-Glimmer-30B/cec94fcfd6512f2cfe708138c32533b346ea4f69"
@@ -32,7 +35,7 @@ CHECKPOINT = "/ckpt/Muse-Glimmer-30B/cec94fcfd6512f2cfe708138c32533b346ea4f69"
 
 @app.function(
     gpu="H100",
-    volumes={"/ckpt": volume},
+    volumes={"/ckpt": volume, CACHE_MOUNT: kernels},
     cpu=16,
     memory=64 * 1024,
     timeout=60 * 60,
@@ -52,12 +55,16 @@ def smoke(
 
     sys.path.insert(0, "/opt/grader")
 
+    from deploy import kernels as kernel_cache
+
+    report_kernels = kernel_cache.prepare()
+
     from muse.detokenize import DECODE_OPTIONS
     from muse.server import CompletionServer, load_tokenizer, serve
     from muse.service import EngineService
     from resin import SamplingParams, SchedulerConfig
 
-    report: dict = {}
+    report: dict = {"kernels": report_kernels}
 
     async def run() -> dict:
         from muse.runner import MuseGlimmerCudaRunner
@@ -221,6 +228,8 @@ def smoke(
             "tokens_per_second": round(produced / elapsed, 1),
         }
         report["engine_metrics"] = str(service.engine.metrics_snapshot())[:600]
+        report["kernels"] |= kernel_cache.publish()
+        kernels.commit()
 
         await http.cleanup()
         await service.close()

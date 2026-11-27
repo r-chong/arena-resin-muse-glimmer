@@ -1,0 +1,111 @@
+# Muse Glimmer 30B on Resin — submission
+
+A BF16 streaming inference server for `meta-models/Muse-Glimmer-30B`
+(revision `cec94fcfd6512f2cfe708138c32533b346ea4f69`) on one H100 80 GB.
+Resin owns scheduling, admission and the paged KV cache; this repository adds
+the Muse Glimmer model runner and the grader-shaped serving layer.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `upstream/` | `ekzhang/resin` at `157eb81dbfe39b7b31948c0a2dcc65dcaa65d1a0`, unmodified (archive SHA-256 matches `[arms.resin].upstream_archive_sha256`) |
+| `muse/` | Model runner, kernels, paged plan, streaming server, launcher |
+| `deploy/` | Modal image, checkpoint download, probe, smoke and serving apps |
+| `scripts/` | Environment build, grader replay, benchmark client |
+| `results/` | Measurements and evidence |
+
+## Build the serving environment
+
+The engine runs on the frozen host stack in `deploy/common-stack.lock`
+(identical to `/shared/bench/common-stack.lock`), plus `blake3` and
+`maturin`/Rust 1.100.0, which this arm's dependency list allows for the pinned
+Resin package build.
+
+```bash
+scripts/build_env.sh            # installs the locked stack and builds upstream/ (resin)
+```
+
+`deploy/image.py` performs the same steps for Modal and is the authoritative
+description of the image.
+
+## Launch commands
+
+Both scored configurations run the same build and the same checkpoint; only the
+flags differ. `$CHECKPOINT` must be a local directory named for the checkpoint
+revision.
+
+### Speculation off (headline engine-only configuration)
+
+```bash
+python -m muse.launch \
+  --checkpoint "$CHECKPOINT" \
+  --port 8000 \
+  --no-prefix-cache
+```
+
+### Speculation on (official Muse DFlash drafter, 15 draft tokens)
+
+```bash
+python -m muse.launch \
+  --checkpoint "$CHECKPOINT" \
+  --drafter "$DRAFTER" \
+  --speculative-draft-tokens 15 \
+  --port 8000 \
+  --no-prefix-cache
+```
+
+`$DRAFTER` is `meta-models/Muse-Glimmer-30B-assistant` at
+`c676cce91658f9568aaf264a416211e2782735b7`. See
+"Speculative decoding" in `DECISIONS.md` for this configuration's status.
+
+### Cross-request prefix reuse
+
+The engine supports cross-request prefix reuse through Resin's prefix cache and
+it is **off by default**, which is the headline engine-only configuration. The
+same build enables it with one flag; per-request caching is unchanged in both
+modes.
+
+```bash
+# reuse disabled (default)
+python -m muse.launch --checkpoint "$CHECKPOINT" --port 8000 --no-prefix-cache
+# reuse enabled
+python -m muse.launch --checkpoint "$CHECKPOINT" --port 8000 --prefix-cache
+```
+
+`POST /reset_prefix_cache` (aliases `/flush_cache`, `/v1/reset_prefix_cache`)
+drops every reusable prefix, for the "clear cached prefixes" step between
+replays. It returns `{"success": true}` and is a no-op when reuse is disabled.
+
+## Serving interface
+
+`POST /v1/completions` under the model alias `muse-grading`. The server accepts
+a token-ID array in `prompt`, requires `stream=true`, and returns HTTP 200 with
+`text/event-stream`:
+
+1. one event echoing `prompt_token_ids` for choice 0, written as soon as the
+   request is admitted so its serialization stays off the first-token path;
+2. one event per generated token with delta `token_ids` and the matching text;
+3. a finishing event carrying the last token, `finish_reason`
+   (`stop` includes its stop token in the IDs and omits it from the text,
+   `length` exhausts `max_tokens`) and `usage`;
+4. `data: [DONE]`.
+
+Streamed text is reconciled at the finishing event against
+`decode(prompt + visible)[len(decode(prompt)):]` with
+`skip_special_tokens=True, clean_up_tokenization_spaces=False`, which is the
+grader's reference expression, so the concatenated stream cannot drift from it.
+
+Other endpoints: `GET /health`, `GET /v1/models`, `GET /metrics`.
+
+## Useful flags
+
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `--context-length` | 32768 | Prompt plus output budget (16384 + 16384) |
+| `--max-num-seqs` | 64 | Concurrent requests and the decode graph catalog cap |
+| `--prefill-chunk-size` | 4096 | Chunked-prefill tokens per step |
+| `--static-memory-fraction` | 0.93 | VRAM fraction available to weights and cache |
+| `--cuda-graph-decode` | `full` | Graphed decode; `disabled` for debugging |
+| `--cuda-graph-prefill` | `disabled` | Graphed prefill feed-forward regions |
+| `--warmup-requests` | 4 | Untimed requests issued before the port opens |

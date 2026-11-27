@@ -62,7 +62,9 @@ def load_model(
         model = MuseGlimmerForServing(config)
 
     tensor_files = indexed_tensor_files(root, require_index=True)
-    expected = dict(model.state_dict())
+    expected = {
+        key: tuple(value.shape) for key, value in model.state_dict().items()
+    }
     if missing := sorted(set(expected) - set(tensor_files)):
         raise ValueError(f"checkpoint is missing tensors: {missing[:8]}")
     unexpected = [
@@ -74,18 +76,40 @@ def load_model(
         raise ValueError(f"checkpoint has unexpected tensors: {sorted(unexpected)[:8]}")
 
     model.to_empty(device=target)
-    parameters = dict(model.named_parameters())
+    layer_keys: dict[int, list[str]] = {}
+    shared: list[str] = []
+    for key in expected:
+        parts = key.split(".")
+        if "layers" in parts:
+            layer_keys.setdefault(int(parts[parts.index("layers") + 1]), []).append(key)
+        else:
+            shared.append(key)
+
     with torch.inference_mode(), SafetensorReader() as reader:
-        for key, shape in ((key, value.shape) for key, value in expected.items()):
-            destination = parameters[key]
-            source = reader.read(tensor_files[key], key)
-            if tuple(source.shape) != tuple(shape):
-                raise ValueError(f"{key}: expected {tuple(shape)}, got {tuple(source.shape)}")
-            if source.dtype != torch.bfloat16:
-                raise ValueError(f"{key}: expected bfloat16, got {source.dtype}")
-            destination.copy_(source, non_blocking=True)
+
+        def fill(keys: list[str], module: torch.nn.Module, prefix: str) -> None:
+            parameters = dict(module.named_parameters())
+            for key in keys:
+                destination = parameters[key[len(prefix) :]]
+                source = reader.read(tensor_files[key], key)
+                if tuple(source.shape) != expected[key]:
+                    raise ValueError(
+                        f"{key}: expected {expected[key]}, got {tuple(source.shape)}"
+                    )
+                if source.dtype != torch.bfloat16:
+                    raise ValueError(f"{key}: expected bfloat16, got {source.dtype}")
+                destination.copy_(source)
+            parameters.clear()
+
+        fill(shared, model, "")
+        model.prepare_shared()
+        layers = model.language_model.layers
+        for index in sorted(layer_keys):
+            prefix = f"model.language_model.layers.{index}."
+            fill(layer_keys[index], layers[index], prefix)
+            # Pack immediately so only one layer's unpacked weights are live.
+            layers[index].prepare()
         torch.cuda.synchronize(target)
-        model.prepare()
     model.eval()
     # Packing allocated temporary copies; hand that memory back so the cache
     # budget sees the real post-load free space.

@@ -480,9 +480,16 @@ def parity(off: str, on: str) -> str:
         "only_in_off": sorted(set(left) - set(right)),
         "only_in_on": sorted(set(right) - set(left)),
         "errors": errors,
-        # This list is exactly what `grader.parity` returns.
-        "grader_parity_mismatches": [row["id"] for row in diverged] + errors,
-        "parity_passes": not diverged and not errors,
+        # This list is exactly what `grader.parity` returns: it flags a
+        # differing finish reason even when every token matches.
+        "grader_parity_mismatches": sorted(
+            {row["id"] for row in diverged}
+            | {row["id"] for row in detail if row.get("finish_reason_match") is False}
+            | set(errors)
+        ),
+        "parity_passes": not diverged
+        and not errors
+        and all(row.get("finish_reason_match") is not False for row in detail),
         "diverging_requests": len(diverged),
         "off_output_tokens": off_tokens,
         "on_output_tokens": sum(row.get("on_tokens", 0) for row in detail),

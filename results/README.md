@@ -15,6 +15,7 @@ turns, and HLS's latency targets per category.
 | `decode-profile.json` | Decode step time against the projection-GEMM time and the measured bandwidth floor; prefill rate by prompt length |
 | `dependency-audit.json` | Installed packages in the serving image; no forbidden package present or importable |
 | `bench-*.json` | Timed development replays. `normalized_latency_geomean` is the HLS per-request `max(ttft/target, tpot/target)`, geometric mean |
+| `bench-high-rate-batch8192.json` | A rejected tuning round: a wider batch token budget lengthens the decode gap and costs 0.15 on the high-rate aggregate |
 | `calibration-*.json` | Teacher-forced mismatch rate of a replay against the pinned HF BF16 reference |
 | `prefix-reuse-*.json` | Reuse-enabled versus reuse-disabled replays of one schedule, and their token-level parity |
 | `speculation-conditioning.json` | Acceptance rate for all four readings of the DFlash drafter's ambiguous contract details, measured on one loaded model |

@@ -1,0 +1,19 @@
+DECISIONS.md
+  s_d4d43ff0845dba::t_13a1a5846a8fd9 921-955
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3dd2ca89c8d8bd05512e47fdb1a74fbe740a9bde",
+  "prompts": {},
+  "sessions": {
+    "s_d4d43ff0845dba": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_d4d43ff0845dba",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

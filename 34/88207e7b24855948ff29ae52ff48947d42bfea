@@ -1,0 +1,19 @@
+SUBMISSION.md
+  s_ccf2fdfc89e320::t_6e670ee911838c 15,36-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3488207e7b24855948ff29ae52ff48947d42bfea",
+  "prompts": {},
+  "sessions": {
+    "s_ccf2fdfc89e320": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_ccf2fdfc89e320",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

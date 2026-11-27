@@ -1,0 +1,21 @@
+DECISIONS.md
+  s_11d7fdf578579d::t_ce97bb5ea6860f 58-66,68
+ENGINEERING_LOG.md
+  s_11d7fdf578579d::t_eeb64ab2c594af 38-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ddc32060b366f435c4f6a1915d5cac383ff742ed",
+  "prompts": {},
+  "sessions": {
+    "s_11d7fdf578579d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_11d7fdf578579d",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

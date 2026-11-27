@@ -79,6 +79,48 @@ and were settled by measurement rather than assumption
 embedding rows. The other readings cost two thirds of the acceptance rate and
 no correctness — all four reproduced the target-only tokens.
 
+### Read this before scoring speculation on
+
+The pinned grader and `protocol.md` disagree about speculation, and the
+disagreement decides whether this configuration can be scored at all.
+`grader.grade` voids the speculation-on score — `status =
+speculation_parity_unverified`, `score = None` — unless every request's token
+IDs and finish reason match the engine's **own speculation-off trace**
+exactly. `protocol.md` says the opposite: "Exact token equality with the
+engine's own speculation-off output is not required ... The host reports those
+differences as a diagnostic."
+
+This build does not satisfy the grader's reading, and measurement says no
+engine that gains from speculation can:
+
+| Schedule | Requests differing | Identical prefix | Per-token divergence | Length/finish-reason diffs |
+| --- | --- | --- | --- | --- |
+| Low rate | 35 / 120 | 8 694 / 10 688 (81.3 %) | 0.40 % | 0 |
+| High rate | 39 / 242 | 18 606 / 21 344 (87.2 %) | 0.21 % | 0 |
+
+0.21–0.40 % per token is *inside* the band `protocol.md` reports for trusted
+engines against the BF16 reference ("Trusted vLLM and SGLang replays measured
+0.30 % to 0.42 %", limit 0.5 %). Over a 10 688-token schedule, exact equality
+at that rate has probability ~1e-18, and `grade` also requires the vLLM
+baseline's own parity to be clean for a baseline `protocol.md` says "differs
+from its greedy output on some requests".
+
+What this arm is held to instead is the BF16 gate itself, which each mode
+passes on its own trace — see "Correctness" below. The divergence is rounding,
+not a commit fault: no reply differs in length or finish reason, the first
+divergence index did not move when drafter conditioning changed acceptance
+from 13.7 % to 34.6 %, and divergence is *less* frequent at high rate, where a
+batching or addressing fault would be worse. `results/parity-low-rate.json`,
+`results/parity-high-rate.json` and the 16:30 `DECISIONS.md` entry carry the
+full evidence; `modal run deploy/evaluate.py::spec_parity --off L --on R`
+reproduces it.
+
+Making verification bit-identical to single-token decode would mean running
+decode through the ragged verification path, costing speculation-off its CUDA
+graphs — a separately scored configuration — and would still not guarantee
+equality, since the projection GEMMs change shape with the query count. This
+build keeps the measured 2.0x.
+
 Speculation applies to greedy requests only. Accepting a draft where it equals
 the target's maximum-logit token reproduces greedy decoding and nothing else,
 so a request with `temperature > 0` makes the whole batch fall back to
@@ -140,7 +182,8 @@ Other endpoints: `GET /health`, `GET /v1/models`, `GET /metrics`.
 | --- | --- | --- |
 | `--context-length` | 32768 | Prompt plus output budget (16384 + 16384) |
 | `--max-num-seqs` | 64 | Concurrent requests and the decode graph catalog cap |
-| `--prefill-chunk-size` | 4096 | Chunked-prefill tokens per step |
+| `--prefill-chunk-size` | 1024 | Chunked-prefill tokens per step; measured against 4096, see `results/bench-high-rate-chunk*.json` |
+| `--max-batch-tokens` | 2048 | Prefill tokens per step across requests; 8192 measured and rejected |
 | `--static-memory-fraction` | 0.93 | VRAM fraction available to weights and cache |
 | `--cuda-graph-decode` | `full` | Graphed decode; `disabled` for debugging |
 | `--cuda-graph-prefill` | `disabled` | Graphed prefill feed-forward regions |

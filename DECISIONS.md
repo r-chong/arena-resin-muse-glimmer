@@ -625,3 +625,47 @@ the calibration below — is unaffected; only the two metadata fields are wrong.
 I did not rewrite them, because editing stored measurement evidence after the
 fact is worse than labelling it. The host's own replay sets these fields from
 `grader drive --mode/--drafter-sha256`, so submitted traces are unaffected.
+
+### 2026-11-27 16:12 — **Agent** — Optimization round three: finer prefill rejected, the default is bracketed
+
+Round two rejected a *wider* batch token budget at high-rate speculation off,
+the weakest scored condition. Round three tested the opposite direction, on
+what looked like a sound reading of the latency budget: at high rate TPOT
+binds (mean 45.1 ms against a 50 ms target) while TTFT has large headroom
+(mean 176 ms against 300–1000 ms targets). Shorter prefill steps should
+shorten the gap between a running sequence's decode steps, trading TTFT
+headroom for the TPOT that actually misses targets.
+
+It does not work. Same schedule, `prefill_chunk_size` 512 with
+`max_batch_tokens` 1024 (`results/bench-high-rate-chunk512.json`, run
+`ap-EZqrkfAOm1VVNO8PrczY44`):
+
+| Configuration | Normalized latency | Share meeting targets | TPOT mean / p90 ms | TTFT mean / p90 ms |
+| --- | --- | --- | --- | --- |
+| chunk 512, batch 1024 | 0.9276 | 0.612 | 46.9 / 68.8 | 170.8 / 592.3 |
+| **chunk 1024, batch 2048 (default)** | **0.8884** | **0.632** | **45.1 / 65.4** | 175.6 / 512.4 |
+| chunk 1024, batch 8192 | 1.0385 | 0.426 | 54.2 / — | — |
+| chunk 4096 | worse on both aggregates (08:52 entry) | | | |
+
+TPOT got *worse*, not better — 46.9 against 45.1 ms — which refutes the
+premise rather than the setting. Halving the chunk doubles the number of
+prefill steps for the same prompt, and halving the token budget packs fewer
+requests into each one, so the fixed cost per step (plan setup, kernel
+launches, the scheduler's own Python) is paid about twice as often. At high
+rate this workload is throughput-limited, not interleaving-limited: 242
+requests carry roughly 218 k prompt tokens against 21 344 generated ones, so
+prefill is ten times the token volume of decode and total work per unit time
+dominates. Finer granularity adds work; coarser granularity (8192) lengthens
+the decode gap. 1024/2048 is now **bracketed by measurement on both sides**
+and stands as a measured optimum rather than an inherited default.
+
+Two variables moved together in this run, so it bounds the pair rather than
+isolating either. That is the right trade at this point in the session: the
+direction it rules out is the one the hypothesis needed, and a third GPU run
+to separate them would not change the default.
+
+The honest conclusion after three rounds is that no scheduling parameter
+rescues high-rate speculation off, because the condition is bound by prefill
+volume. The two levers that do move it are the ones that remove or amortize
+that work: speculation (0.8884 -> 0.4444) and cross-request prefix reuse
+(0.8884 -> 0.6707, next entry).

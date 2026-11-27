@@ -1,0 +1,19 @@
+DECISIONS.md
+  s_0124e4606f80ab::t_0f6fb60652cc55 85-88,90-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1c740dd98aca3f4a803dbc5447d21fc79a27e8ec",
+  "prompts": {},
+  "sessions": {
+    "s_0124e4606f80ab": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_0124e4606f80ab",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}

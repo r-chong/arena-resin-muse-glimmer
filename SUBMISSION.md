@@ -155,6 +155,24 @@ python -m muse.launch --checkpoint "$CHECKPOINT" --port 8000 --prefix-cache
 drops every reusable prefix, for the "clear cached prefixes" step between
 replays. It returns `{"success": true}` and is a no-op when reuse is disabled.
 
+`protocol.md` asks for the reuse-on/reuse-off diagnostic on the low-rate
+schedule and on the first high-rate schedule. Both are measured, on identical
+arrival orders, speculation off, per-request caching unchanged
+(`results/prefix-reuse-low-rate.json`, `results/prefix-reuse-high-rate.json`):
+
+| Schedule | Reuse off | Reuse on | Speedup | Share meeting targets, off -> on |
+| --- | --- | --- | --- | --- |
+| Low rate | 0.5267 | 0.5051 | 1.04x | 0.975 -> 0.992 |
+| High rate | 0.8884 | 0.7055 / 0.6707 | **1.26x / 1.33x** | 0.632 -> 0.984 / 0.971 |
+
+Reuse is worth far more under load, because the high-rate schedule carries
+about 218 k prompt tokens against 21 344 generated ones: at 4.5 req/s the GPU
+spends most of its time on prefill, and reuse removes that work rather than
+rescheduling it. It improves TPOT (45.1 -> 35.3 ms) as well as TTFT
+(175.6 -> 94.7 ms). The high-rate figure has two replicates on different
+physical GPUs, which also sets the run-to-run noise floor on this aggregate at
+about 5 %.
+
 ## Serving interface
 
 `POST /v1/completions` under the model alias `muse-grading`. The server accepts
@@ -192,6 +210,37 @@ Other endpoints: `GET /health`, `GET /v1/models`, `GET /metrics`.
 | `--drafter` | `$MUSE_DRAFTER` | Local DFlash drafter directory; required by `--speculative-draft-tokens` |
 | `--drafter-context-tokens` | 1024 | Per-sequence target hidden states the drafter may read |
 
+## Correctness
+
+What the host scores is the teacher-forced BF16 token gate: every generated
+token counts toward an overall mismatch rate that must be at most 0.5 %, and
+each reply of 50 or more generated tokens must stay at or below 10 %.
+
+**The submitted launch path is verified end to end** — `results/launch-check.json`,
+`modal run deploy/launch_check.py`. Each scored configuration is started from
+the exact command above, as a subprocess, and then driven through the grader's
+own streaming client:
+
+| Configuration | Startup to healthy | Endpoints | Development fixture |
+| --- | --- | --- | --- |
+| Speculation off | 44.1 s | `/health`, `/v1/models`, `/metrics`, `/reset_prefix_cache` all ok | tokens, text, finish reason and usage all match |
+| Speculation on, 15 draft tokens | 36.0 s | same | same |
+
+`grader.check_completion` passes on both, and both reproduce the fixture's 16
+verified reference token IDs and its exact text. Startup is well under a
+minute because the weights load from a local volume.
+
+`deploy/smoke.py` additionally covers EOS handling, concurrency and
+cached-versus-fresh parity, and `deploy/evaluate.py::bench` replays the full
+development workloads with zero errors in every condition reported below.
+
+### Teacher-forced BF16 gate
+
+`modal run deploy/evaluate.py::calibrate --label L --traces A,B,C --workload W`
+loads the pinned HF BF16 reference (`transformers`, read and run only as a test
+reference, never in the serving path) and teacher-forces stored traces through
+`grader.calibrate`. Results land in `results/calibration-*.json`.
+
 ## Measured performance
 
 One H100 80 GB, development prompts, the protocol's two offered rates, each
@@ -207,9 +256,17 @@ tpot/target)` geometric mean, so lower is better; it is not a score.
 | High rate, speculation on | **0.4444** | 0.909 | 18.86 | 0 |
 
 Speculation is worth about 2.0x at both rates. Cross-request prefix reuse is
-worth a further 1.04x at low rate, mostly in first-token latency (TTFT p90 194
-against 393 ms). Decode runs at about 90 % of the measured bandwidth floor;
-`results/` carries every run.
+worth a further 1.04x at low rate and 1.26-1.33x at high rate (table above).
+Decode runs at about 90 % of the measured bandwidth floor; `results/` carries
+every run.
+
+Three rounds of tuning left the scheduling defaults where they started, on
+evidence rather than inheritance: `prefill_chunk_size` 1024 beats both 4096
+and 512, and `max_batch_tokens` 2048 beats both 8192 and 1024, so the default
+is bracketed by measurement on both sides. At high rate this workload is
+limited by prefill *volume*, not by how prefill is sliced, so the levers that
+move it are the two that remove or amortize that work — speculation and prefix
+reuse. `DECISIONS.md` carries each round, including the two that failed.
 
 ## Tests
 

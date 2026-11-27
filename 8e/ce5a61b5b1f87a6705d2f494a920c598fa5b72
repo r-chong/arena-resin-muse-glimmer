@@ -1,0 +1,23 @@
+DECISIONS.md
+  s_97bdf5e80a9bea::t_4594e75b660586 886-920
+results/calibration-high-rate-subset.json
+  s_97bdf5e80a9bea::t_6c0988e53c6346 1-88
+results/calibration-low-rate-subset.json
+  s_97bdf5e80a9bea::t_5e488d9387a8df 26-30,45-49,65-68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8ece5a61b5b1f87a6705d2f494a920c598fa5b72",
+  "prompts": {},
+  "sessions": {
+    "s_97bdf5e80a9bea": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_97bdf5e80a9bea",
+        "model": "unknown"
+      },
+      "human_author": "r-chong <dev.reese.chong@gmail.com>"
+    }
+  }
+}
